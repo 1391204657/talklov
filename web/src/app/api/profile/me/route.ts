@@ -3,6 +3,7 @@ import { getSupabaseServer } from "@/lib/supabase/server";
 import { getSupabaseAdmin } from "@/lib/supabase/admin";
 import { SUPABASE_URL } from "@/lib/supabase/config";
 import { ageFromBirthYear, birthYearFromAge } from "@/lib/age";
+import { verifyPrimaryFacePhoto } from "@/lib/awsFaceCheck";
 
 export const dynamic = "force-dynamic";
 
@@ -91,7 +92,7 @@ export async function POST(req: NextRequest) {
 
   const { data: existing } = await writer
     .from("profiles")
-    .select("age,gender,country,birth_year")
+    .select("age,gender,country,birth_year,photos,avatar_url")
     .eq("id", user.id)
     .maybeSingle();
   const existingBirthYear =
@@ -104,19 +105,57 @@ export async function POST(req: NextRequest) {
       Number(existing.age) >= 18 &&
       Number(existing.age) <= 99);
 
+  const hasPhotosField = body.photos !== undefined;
   const remotePhotos: string[] = [];
-  const incoming = Array.isArray(body.photos) ? body.photos.slice(0, 6) : [];
+  const incoming = Array.isArray(body.photos)
+    ? body.photos.filter((s): s is string => typeof s === "string" && s.trim().length > 0).slice(0, 6)
+    : [];
+
+  if (hasPhotosField && incoming.length === 0) {
+    return NextResponse.json(
+      { error: "请至少上传一张清晰真人照片。" },
+      { status: 400 }
+    );
+  }
+
   for (let i = 0; i < incoming.length; i++) {
     const src = incoming[i];
-    if (!src || typeof src !== "string") continue;
     if (src.startsWith("http://") || src.startsWith("https://")) {
       remotePhotos.push(src);
       continue;
     }
     if (src.startsWith("data:") && admin) {
+      const parsed = dataUrlToBytes(src);
+      if (!parsed) {
+        return NextResponse.json(
+          { error: "照片格式不支持或超过 5MB，请重新选择。" },
+          { status: 400 }
+        );
+      }
+      // Verify the primary photo (index 0) contains a clear real human face.
+      if (i === 0) {
+        const face = await verifyPrimaryFacePhoto(parsed.bytes, parsed.contentType);
+        if (!face.ok) {
+          return NextResponse.json({ error: face.reason }, { status: 400 });
+        }
+      }
       const url = await uploadDataUrl(admin, user.id, src, i);
-      if (url) remotePhotos.push(url);
+      if (url) {
+        remotePhotos.push(url);
+      } else {
+        return NextResponse.json(
+          { error: "照片上传失败，请检查网络后重试。" },
+          { status: 502 }
+        );
+      }
     }
+  }
+
+  if (hasPhotosField && remotePhotos.length === 0) {
+    return NextResponse.json(
+      { error: "照片未能保存成功，请重新上传。" },
+      { status: 400 }
+    );
   }
 
   const patch: Record<string, unknown> = {

@@ -618,7 +618,8 @@ function RegisterModal() {
     }
   };
 
-  const finish = (goVerify: boolean, previewHome = false) => {
+  const finish = async (goVerify: boolean, previewHome = false) => {
+    if (authBusy) return;
     if (draft.age == null || draft.age < 18 || draft.age > 99) {
       setAuthErr(
         locale === "en"
@@ -638,21 +639,37 @@ function RegisterModal() {
       setStep(4);
       return;
     }
-    completeRegister({
-      ...draft,
-      photos,
-      phoneE164: e164 || draft.phoneE164,
-      basicsLocked: true,
-    });
-    if (goVerify) {
-      openVerify(
-        locale === "en" ? "showing a verified badge" : "展示已验证标签"
-      );
-      return;
-    }
-    if (previewHome) {
-      const id = userId || "me";
-      router.push(`/profile/${id}`);
+    setAuthErr(null);
+    setAuthBusy(true);
+    try {
+      const res = await completeRegister({
+        ...draft,
+        photos,
+        phoneE164: e164 || draft.phoneE164,
+        basicsLocked: true,
+      });
+      if (!res.ok) {
+        setAuthErr(
+          res.error ||
+            (locale === "en"
+              ? "Could not save profile. Please try again."
+              : "保存失败，请重试。")
+        );
+        setStep(4);
+        return;
+      }
+      if (goVerify) {
+        openVerify(
+          locale === "en" ? "showing a verified badge" : "展示已验证标签"
+        );
+        return;
+      }
+      if (previewHome) {
+        const id = userId || "me";
+        router.push(`/profile/${id}`);
+      }
+    } finally {
+      setAuthBusy(false);
     }
   };
 
@@ -665,21 +682,39 @@ function RegisterModal() {
 
   const legalLang = (locale === "en" ? "en" : "zh") as MarketingLocale;
 
+  const hasSavedPhoto =
+    (myProfile.photos || []).some((p) => p && p.trim().length > 0);
+  const mustFinishPhoto = Boolean(userId) && !hasSavedPhoto;
+
   const registerFooter =
     !legalView && step === 2 ? (
-      <button
-        disabled={!canBasics}
-        onClick={() => setStep(3)}
-        className="btn-grad w-full rounded-xl py-3 font-semibold disabled:opacity-40"
-      >
-        {locale === "en" ? "Next →" : "下一步 →"}
-      </button>
+      <div className="space-y-2">
+        <button
+          disabled={!canBasics}
+          onClick={() => {
+            setAuthErr(null);
+            setStep(3);
+          }}
+          className="btn-grad w-full rounded-xl py-3 font-semibold disabled:opacity-40"
+        >
+          {locale === "en" ? "Next →" : "下一步 →"}
+        </button>
+        {mustFinishPhoto && (
+          <button
+            type="button"
+            onClick={() => void signOut()}
+            className="w-full py-1 text-center text-xs text-muted"
+          >
+            {locale === "en" ? "Sign out" : "退出登录"}
+          </button>
+        )}
+      </div>
     ) : !legalView && step === 3 ? (
       <div className="space-y-2">
         <p className="text-center text-[11px] text-muted">
           {locale === "en"
-            ? "A photo is required to finish signup."
-            : "至少上传一张照片后才能完成注册。"}
+            ? "A clear photo of yourself is required to finish signup."
+            : "至少上传一张清晰真人照片后才能完成注册。"}
         </p>
         <div className="flex gap-2">
           <button
@@ -691,45 +726,67 @@ function RegisterModal() {
           </button>
           <button
             type="button"
-            onClick={() => setStep(4)}
+            onClick={() => {
+              setAuthErr(null);
+              setStep(4);
+            }}
             className="btn-grad flex-[2] rounded-xl py-3 font-semibold"
           >
             {locale === "en" ? "Add photos →" : "去添加照片 →"}
           </button>
         </div>
-      </div>
-    ) : !legalView && step === 4 ? (
-      <div className="space-y-2">
-        <button
-          disabled={draft.photos.length < 1}
-          onClick={() => finish(true)}
-          className="btn-grad w-full rounded-xl py-3 font-semibold disabled:opacity-40"
-        >
-          {locale === "en"
-            ? "Save & get verified 🛡️"
-            : "保存并去真人认证 🛡️"}
-        </button>
-        <button
-          disabled={draft.photos.length < 1}
-          onClick={() => finish(false, true)}
-          className="w-full rounded-xl border border-line py-2.5 text-sm text-muted disabled:opacity-40"
-        >
-          {locale === "en"
-            ? "Save & preview profile"
-            : "保存并预览我的主页"}
-        </button>
-        <button
-          type="button"
-          onClick={() => setStep(3)}
-          className="w-full py-1 text-center text-sm text-muted"
-        >
-          {locale === "en" ? "Back" : "上一步"}
-        </button>
-        {draft.photos.filter((p) => p?.trim()).length < 1 && (
+        {mustFinishPhoto && (
           <button
             type="button"
             onClick={() => void signOut()}
             className="w-full py-1 text-center text-xs text-muted"
+          >
+            {locale === "en" ? "Sign out" : "退出登录"}
+          </button>
+        )}
+      </div>
+    ) : !legalView && step === 4 ? (
+      <div className="space-y-2">
+        <button
+          disabled={authBusy || draft.photos.length < 1}
+          onClick={() => void finish(true)}
+          className="btn-grad w-full rounded-xl py-3 font-semibold disabled:opacity-40"
+        >
+          {authBusy
+            ? locale === "en"
+              ? "Checking & saving…"
+              : "正在审核并保存…"
+            : locale === "en"
+              ? "Save & get verified 🛡️"
+              : "保存并去真人认证 🛡️"}
+        </button>
+        <button
+          disabled={authBusy || draft.photos.length < 1}
+          onClick={() => void finish(false, true)}
+          className="w-full rounded-xl border border-line py-2.5 text-sm text-muted disabled:opacity-40"
+        >
+          {authBusy
+            ? locale === "en"
+              ? "Saving…"
+              : "保存中…"
+            : locale === "en"
+              ? "Save & preview profile"
+              : "保存并预览我的主页"}
+        </button>
+        <button
+          type="button"
+          disabled={authBusy}
+          onClick={() => setStep(3)}
+          className="w-full py-1 text-center text-sm text-muted disabled:opacity-40"
+        >
+          {locale === "en" ? "Back" : "上一步"}
+        </button>
+        {(mustFinishPhoto || draft.photos.filter((p) => p?.trim()).length < 1) && (
+          <button
+            type="button"
+            disabled={authBusy}
+            onClick={() => void signOut()}
+            className="w-full py-1 text-center text-xs text-muted disabled:opacity-40"
           >
             {locale === "en" ? "Sign out" : "退出登录"}
           </button>
@@ -745,14 +802,16 @@ function RegisterModal() {
         legalView
           ? () => setLegalView(null)
           : () => {
+              if (authBusy) return;
               if (
-                step === 4 &&
-                draft.photos.filter((p) => p?.trim()).length < 1
+                (mustFinishPhoto && step >= 2) ||
+                (step === 4 &&
+                  draft.photos.filter((p) => p?.trim()).length < 1)
               ) {
                 setAuthErr(
                   locale === "en"
-                    ? "Add at least one photo to finish signup."
-                    : "请至少上传一张照片才能完成注册。"
+                    ? "Add at least one clear photo of yourself to finish signup."
+                    : "请至少上传一张清晰真人照片才能完成注册。"
                 );
                 return;
               }

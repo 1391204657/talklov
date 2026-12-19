@@ -8,6 +8,7 @@ import ReferralCapture from "@/components/ReferralCapture";
 import BanBanner from "@/components/BanBanner";
 import { CallProvider } from "@/components/calls/CallProvider";
 import InboxBadgeSync from "@/components/InboxBadgeSync";
+import RequireProfilePhoto from "@/components/RequireProfilePhoto";
 import { SITE_NAME, SITE_URL, seoCopy } from "@/lib/seo";
 
 export const metadata: Metadata = {
@@ -79,6 +80,7 @@ export default function RootLayout({
           <CallProvider>
             <BanBanner />
             <InboxBadgeSync />
+            <RequireProfilePhoto />
             {children}
             <Suspense fallback={null}>
               <ReferralCapture />

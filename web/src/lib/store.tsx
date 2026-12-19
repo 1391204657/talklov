@@ -109,8 +109,12 @@ interface AppState {
   openVerify: (action?: string) => void;
   closeModals: () => void;
   clearPendingHello: () => void;
-  completeRegister: (p: Partial<MyProfile>) => void;
-  updateMyProfile: (p: Partial<MyProfile>) => void;
+  completeRegister: (
+    p: Partial<MyProfile>
+  ) => Promise<{ ok: boolean; error?: string }>;
+  updateMyProfile: (
+    p: Partial<MyProfile>
+  ) => Promise<{ ok: boolean; error?: string }>;
   /** Refresh trust tier from DB after admin approval (no client self-verify). */
   refreshTrustTier: () => Promise<void>;
   /** Password email sign-in (legacy accounts); prefer OTP / OAuth for new users. */
@@ -187,12 +191,12 @@ interface AppState {
 
 const AppCtx = createContext<AppState | null>(null);
 
-/** Prefer same-origin API (CN-safe); fall back to direct upsert. */
+/** Prefer same-origin API (CN-safe); never bypass server validation on 4xx/upload errors. */
 async function persistProfile(
   uid: string | null,
   p: Partial<MyProfile>
-): Promise<{ photos?: string[] } | null> {
-  if (!isSupabaseConfigured) return null;
+): Promise<{ ok: boolean; photos?: string[]; error?: string }> {
+  if (!isSupabaseConfigured) return { ok: true };
   try {
     const res = await fetch("/api/profile/me", {
       method: "POST",
@@ -201,20 +205,31 @@ async function persistProfile(
       body: JSON.stringify(p),
       cache: "no-store",
     });
+    const json = (await res.json().catch(() => null)) as {
+      photos?: string[];
+      error?: string;
+    } | null;
     if (res.ok) {
-      const json = (await res.json()) as { photos?: string[] };
-      return { photos: json.photos };
+      return { ok: true, photos: json?.photos };
     }
+    return {
+      ok: false,
+      error: json?.error || "保存失败，请稍后重试。",
+    };
   } catch (e) {
     console.warn("[persistProfile] API", e);
   }
-  if (!uid) return null;
+  const hasRawDataPhotos =
+    Array.isArray(p.photos) && p.photos.some((s) => s?.startsWith("data:"));
+  if (!uid || hasRawDataPhotos) {
+    return { ok: false, error: "网络异常，保存失败，请重试。" };
+  }
   try {
     await upsertMyProfile(myProfileToDbPatch(uid, p));
-    return null;
+    return { ok: true };
   } catch (e) {
     console.warn("[persistProfile] direct", e);
-    return null;
+    return { ok: false, error: "保存失败，请重试。" };
   }
 }
 
@@ -687,60 +702,91 @@ export function AppProvider({ children }: { children: ReactNode }) {
     setVerifyOpen(false);
   };
 
-  const updateMyProfile = (p: Partial<MyProfile>) => {
-    setMyProfile((prev) => {
-      const next = { ...prev, ...p };
-      const ageSet =
-        (prev.birthYear != null && prev.birthYear >= 1900) ||
-        (prev.age != null && prev.age >= 18 && prev.age <= 99);
-      if (prev.basicsLocked || ageSet) {
-        next.gender = prev.gender;
-        next.country = prev.country;
-        next.birthYear = prev.birthYear;
-        next.basicsLocked = true;
-      } else if (next.age != null && next.age >= 18 && next.birthYear == null) {
-        next.birthYear = birthYearFromAge(next.age);
+  const updateMyProfile = async (
+    p: Partial<MyProfile>
+  ): Promise<{ ok: boolean; error?: string }> => {
+    const prev = myProfileRef.current;
+    const next = { ...prev, ...p };
+    const ageSet =
+      (prev.birthYear != null && prev.birthYear >= 1900) ||
+      (prev.age != null && prev.age >= 18 && prev.age <= 99);
+    if (prev.basicsLocked || ageSet) {
+      next.gender = prev.gender;
+      next.country = prev.country;
+      next.birthYear = prev.birthYear;
+      next.basicsLocked = true;
+    } else if (next.age != null && next.age >= 18 && next.birthYear == null) {
+      next.birthYear = birthYearFromAge(next.age);
+    }
+    const live = withLiveAge(next);
+    const payload: Partial<MyProfile> = { ...live };
+    if (p.photos === undefined) {
+      delete payload.photos;
+    }
+
+    if (isSupabaseConfigured && userId) {
+      const synced = await persistProfile(userId, payload);
+      if (!synced.ok) {
+        return { ok: false, error: synced.error || "保存失败，请重试。" };
       }
-      const live = withLiveAge(next);
-      void persistProfile(userId, live).then((synced) => {
-        if (synced?.photos?.length) {
-          setMyProfile((cur) => ({ ...cur, photos: synced.photos! }));
-        }
-      });
-      return live;
-    });
+      const finalProfile =
+        synced.photos && synced.photos.length > 0
+          ? { ...live, photos: synced.photos }
+          : live;
+      setMyProfile(finalProfile);
+      return { ok: true };
+    }
+
+    setMyProfile(live);
+    return { ok: true };
   };
 
-  const completeRegister = (p: Partial<MyProfile>) => {
-    setMyProfile((prev) => {
-      const mergedAge = p.age !== undefined ? p.age : prev.age;
-      if (mergedAge == null || mergedAge < 18 || mergedAge > 99) {
-        return prev;
-      }
-      const next: MyProfile = withLiveAge({
-        ...prev,
-        ...p,
-        age: mergedAge,
-        birthYear: prev.birthYear ?? birthYearFromAge(mergedAge),
-        basicsLocked: true,
-      });
-      void persistProfile(userId, next).then((synced) => {
-        if (synced?.photos?.length) {
-          setMyProfile((cur) => ({ ...cur, photos: synced.photos! }));
-        }
-      });
-      // Mark offline phone map profile as complete
-      if (next.phoneE164) {
-        const map = readPhoneMap();
-        if (map[next.phoneE164]) {
-          map[next.phoneE164].profileComplete = true;
-          writePhoneMap(map);
-        }
-      }
-      return next;
+  const completeRegister = async (
+    p: Partial<MyProfile>
+  ): Promise<{ ok: boolean; error?: string }> => {
+    const prev = myProfileRef.current;
+    const mergedAge = p.age !== undefined ? p.age : prev.age;
+    if (mergedAge == null || mergedAge < 18 || mergedAge > 99) {
+      return { ok: false, error: "年龄为必填项（18–99），注册后不可修改。" };
+    }
+    const photos = (p.photos ?? prev.photos ?? []).filter(
+      (s) => typeof s === "string" && s.trim().length > 0
+    );
+    if (photos.length < 1) {
+      return { ok: false, error: "请至少上传一张清晰真人照片才能完成注册。" };
+    }
+    const next: MyProfile = withLiveAge({
+      ...prev,
+      ...p,
+      photos,
+      age: mergedAge,
+      birthYear: prev.birthYear ?? birthYearFromAge(mergedAge),
+      basicsLocked: true,
     });
+
+    if (isSupabaseConfigured && userId) {
+      const synced = await persistProfile(userId, next);
+      if (!synced.ok) {
+        return { ok: false, error: synced.error || "保存失败，请重试。" };
+      }
+      if (!synced.photos || synced.photos.length < 1) {
+        return { ok: false, error: "照片上传未完成，请重新上传。" };
+      }
+      next.photos = synced.photos;
+    }
+
+    setMyProfile(next);
+    // Mark offline phone map profile as complete
+    if (next.phoneE164) {
+      const map = readPhoneMap();
+      if (map[next.phoneE164]) {
+        map[next.phoneE164].profileComplete = true;
+        writePhoneMap(map);
+      }
+    }
     setTier((t) => (t === "guest" ? "light" : t));
     setRegisterOpen(false);
+    return { ok: true };
   };
 
   const refreshTrustTier = async () => {

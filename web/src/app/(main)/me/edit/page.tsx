@@ -17,7 +17,9 @@ export default function EditProfile() {
   const en = locale === "en";
   const router = useRouter();
   const [draft, setDraft] = useState<MyProfile>({ ...myProfile });
+  const [saving, setSaving] = useState(false);
   const [saved, setSaved] = useState(false);
+  const [err, setErr] = useState<string | null>(null);
 
   if (tier === "guest") {
     return (
@@ -44,11 +46,24 @@ export default function EditProfile() {
     myProfile.basicsLocked ||
     (myProfile.age != null && myProfile.age >= 18);
 
-  const save = () => {
-    if (!draft.name.trim() || !ageOk || draft.photos.length < 1) return;
-    updateMyProfile({ ...draft, basicsLocked: true });
-    setSaved(true);
-    setTimeout(() => router.push("/me"), 600);
+  const save = async () => {
+    if (saving || !draft.name.trim() || !ageOk || draft.photos.length < 1) return;
+    setErr(null);
+    setSaving(true);
+    try {
+      const res = await updateMyProfile({ ...draft, basicsLocked: true });
+      if (!res.ok) {
+        setErr(
+          res.error ||
+            (en ? "Could not save profile. Please try again." : "保存失败，请重试。")
+        );
+        return;
+      }
+      setSaved(true);
+      setTimeout(() => router.push("/me"), 600);
+    } finally {
+      setSaving(false);
+    }
   };
 
   return (
@@ -95,18 +110,28 @@ export default function EditProfile() {
           <ProfilePhotoFields value={draft} onChange={patch} />
         </section>
 
+        {err && (
+          <p className="rounded-xl bg-danger/10 px-3 py-2 text-sm text-danger">
+            {err}
+          </p>
+        )}
+
         <button
-          onClick={save}
-          disabled={!draft.name.trim() || !ageOk || draft.photos.length < 1}
+          onClick={() => void save()}
+          disabled={saving || !draft.name.trim() || !ageOk || draft.photos.length < 1}
           className="btn-grad w-full rounded-2xl py-3.5 font-semibold disabled:opacity-40"
         >
-          {saved
+          {saving
             ? en
-              ? "Saved ✓"
-              : "已保存 ✓"
-            : en
-              ? "Save profile"
-              : "保存资料"}
+              ? "Checking & saving…"
+              : "正在审核并保存…"
+            : saved
+              ? en
+                ? "Saved ✓"
+                : "已保存 ✓"
+              : en
+                ? "Save profile"
+                : "保存资料"}
         </button>
       </div>
     </main>

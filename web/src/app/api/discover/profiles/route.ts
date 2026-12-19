@@ -78,14 +78,30 @@ function enrichEmptyNames(
   });
 }
 
+function hasProfilePhoto(r: PublicProfileRow): boolean {
+  if (typeof r.avatar_url === "string" && r.avatar_url.trim().length > 0) {
+    return true;
+  }
+  if (
+    Array.isArray(r.photos) &&
+    r.photos.some((p) => typeof p === "string" && p.trim().length > 0)
+  ) {
+    return true;
+  }
+  return false;
+}
+
 function withoutStaff(
   rows: PublicProfileRow[],
   staffIds: Set<string>
 ): PublicProfileRow[] {
-  if (!staffIds.size) {
-    return rows.filter((r) => (r.name || "").trim().toLowerCase() !== "admin");
-  }
-  return rows.filter((r) => !staffIds.has(r.id));
+  return rows.filter((r) => {
+    if (!hasProfilePhoto(r)) return false;
+    if (!staffIds.size) {
+      return (r.name || "").trim().toLowerCase() !== "admin";
+    }
+    return !staffIds.has(r.id);
+  });
 }
 
 /**

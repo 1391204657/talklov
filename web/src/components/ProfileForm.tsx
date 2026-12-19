@@ -498,8 +498,8 @@ export function ProfilePhotoFields({
     <div className="space-y-3">
       <p className="text-sm text-muted">
         {en
-          ? `Clear selfies work best. Up to ${MAX_PHOTOS} photos, at least 1. Tap a photo to enlarge before you finish.`
-          : `建议上传清晰自拍。最多 ${MAX_PHOTOS} 张，至少 1 张。点照片可放大查看，确认后再完成。`}
+          ? `Your main photo (1st) must clearly show your face — no scenery, pets, or cartoons. Up to ${MAX_PHOTOS} photos, at least 1.`
+          : `主图（第 1 张）须为清晰的本人真人照片，勿用风景、宠物或卡通图。最多 ${MAX_PHOTOS} 张，至少 1 张。`}
       </p>
       <div className="grid grid-cols-3 gap-2">
         {value.photos.map((src, i) => (
