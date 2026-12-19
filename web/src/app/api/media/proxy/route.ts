@@ -46,13 +46,21 @@ async function proxy(req: NextRequest) {
     return NextResponse.json({ error: "Invalid media URL" }, { status: 400 });
   }
 
+  const range = req.headers.get("range");
+  const reqHeaders: Record<string, string> = {
+    Accept: "image/*,audio/*,*/*",
+  };
+  if (range) reqHeaders.Range = range;
+
   try {
     const upstream = await fetch(target.toString(), {
-      headers: { Accept: "image/*,*/*" },
-      cache: "force-cache",
-      next: { revalidate: 86400 },
+      headers: reqHeaders,
+      ...(range
+        ? { cache: "no-store" as const }
+        : { cache: "force-cache" as const, next: { revalidate: 86400 } }),
+      signal: AbortSignal.timeout(15_000),
     });
-    if (!upstream.ok || !upstream.body) {
+    if ((!upstream.ok && upstream.status !== 206) || !upstream.body) {
       return NextResponse.json(
         { error: `Upstream ${upstream.status}` },
         { status: 502 }
@@ -60,13 +68,21 @@ async function proxy(req: NextRequest) {
     }
     const contentType =
       upstream.headers.get("content-type") || "application/octet-stream";
+    const headers: Record<string, string> = {
+      "Content-Type": contentType,
+      "Cache-Control":
+        "public, max-age=86400, s-maxage=604800, stale-while-revalidate=2592000",
+      "X-Content-Type-Options": "nosniff",
+      "Accept-Ranges": upstream.headers.get("accept-ranges") || "bytes",
+    };
+    const contentLength = upstream.headers.get("content-length");
+    if (contentLength) headers["Content-Length"] = contentLength;
+    const contentRange = upstream.headers.get("content-range");
+    if (contentRange) headers["Content-Range"] = contentRange;
+
     return new NextResponse(upstream.body, {
-      status: 200,
-      headers: {
-        "Content-Type": contentType,
-        "Cache-Control": "public, max-age=86400, s-maxage=86400",
-        "X-Content-Type-Options": "nosniff",
-      },
+      status: upstream.status,
+      headers,
     });
   } catch (e) {
     console.warn("[api/media/proxy]", e);

@@ -7,6 +7,19 @@ const nextConfig: NextConfig = {
     "@aws-amplify/ui-react",
     "aws-amplify",
   ],
+  async headers() {
+    return [
+      {
+        source: "/(brand|avatars)/:path*",
+        headers: [
+          {
+            key: "Cache-Control",
+            value: "public, max-age=2592000, stale-while-revalidate=86400",
+          },
+        ],
+      },
+    ];
+  },
   // Canonical host: www → apex (avoids duplicate GSC / SEO properties)
   async redirects() {
     return [

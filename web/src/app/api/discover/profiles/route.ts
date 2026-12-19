@@ -10,7 +10,10 @@ import { mapPublicProfile, type PublicProfileRow } from "@/lib/profileMap";
 import { isStaffOnlyEmail, staffOnlyEmails } from "@/lib/adminAuth";
 
 export const dynamic = "force-dynamic";
-export const revalidate = 0;
+
+const DISCOVER_CACHE_HEADERS = {
+  "Cache-Control": "public, s-maxage=30, stale-while-revalidate=120",
+};
 
 const SELECT_SAFE =
   "id,handle,name,age,birth_year,gender,country,city,native_lang,learning_lang,level,intents,interests,bio,avatar_url,photos,occupation,education,zodiac,chinese_variant,photo_privacy,tier,verified,online,plan,plan_expires_at,is_founder,founder_slot,founder_last_active_at,boost_until,created_at,updated_at,banned_at";
@@ -31,11 +34,19 @@ function sortNewestFirst(rows: PublicProfileRow[]) {
   });
 }
 
-/** Auth emails + staff-only user ids (ops accounts hidden from Discover). */
-async function loadAuthIndex(admin: SupabaseClient): Promise<{
+type AuthIndex = {
   emailById: Map<string, string>;
   staffIds: Set<string>;
-}> {
+};
+
+const AUTH_INDEX_TTL_MS = 5 * 60_000;
+let cachedAuthIndex: { at: number; data: AuthIndex } | null = null;
+
+/** Auth emails + staff-only user ids (ops accounts hidden from Discover). Cached in-memory. */
+async function loadAuthIndex(admin: SupabaseClient): Promise<AuthIndex> {
+  if (cachedAuthIndex && Date.now() - cachedAuthIndex.at < AUTH_INDEX_TTL_MS) {
+    return cachedAuthIndex.data;
+  }
   const emailById = new Map<string, string>();
   const staffIds = new Set<string>();
   const staff = new Set(staffOnlyEmails());
@@ -59,10 +70,12 @@ async function loadAuthIndex(admin: SupabaseClient): Promise<{
       page += 1;
       if (page > 10) break;
     }
+    const result = { emailById, staffIds };
+    cachedAuthIndex = { at: Date.now(), data: result };
+    return result;
   } catch {
-    /* ignore */
+    return cachedAuthIndex?.data ?? { emailById, staffIds };
   }
-  return { emailById, staffIds };
 }
 
 function enrichEmptyNames(
@@ -131,10 +144,13 @@ export async function GET() {
       const profiles = sortNewestFirst(enriched)
         .map(mapPublicProfile)
         .filter((p) => p.id);
-      return NextResponse.json({
-        profiles,
-        source: "select-admin",
-      });
+      return NextResponse.json(
+        {
+          profiles,
+          source: "select-admin",
+        },
+        { headers: DISCOVER_CACHE_HEADERS }
+      );
     }
     console.warn("[api/discover/profiles] admin select", sel.error?.message);
   }
@@ -162,10 +178,13 @@ export async function GET() {
     )
       .map(mapPublicProfile)
       .filter((p) => p.id);
-    return NextResponse.json({
-      profiles,
-      source: admin ? "rpc-admin" : "rpc-anon",
-    });
+    return NextResponse.json(
+      {
+        profiles,
+        source: admin ? "rpc-admin" : "rpc-anon",
+      },
+      { headers: DISCOVER_CACHE_HEADERS }
+    );
   }
 
   const sel = await sb
@@ -184,10 +203,13 @@ export async function GET() {
     const profiles = sortNewestFirst(rows)
       .map(mapPublicProfile)
       .filter((p) => p.id);
-    return NextResponse.json({
-      profiles,
-      source: admin ? "select-admin-fallback" : "select-anon",
-    });
+    return NextResponse.json(
+      {
+        profiles,
+        source: admin ? "select-admin-fallback" : "select-anon",
+      },
+      { headers: DISCOVER_CACHE_HEADERS }
+    );
   }
 
   console.warn(

@@ -116,12 +116,13 @@ export function toChatMessage(r: DbMessage, myId: string): ChatMessage {
       : null;
 
   if (r.kind === "image" || fallbackImageUrl) {
+    const rawMedia = r.media_url ?? fallbackImageUrl ?? undefined;
     return {
       id: r.id,
       fromMe: r.sender_id === myId,
       kind: "image",
       text: r.content ?? "[图片]",
-      mediaUrl: r.media_url ?? fallbackImageUrl ?? undefined,
+      mediaUrl: rawMedia ? proxiedMediaUrl(rawMedia) : undefined,
       time: timeLabel(r.created_at),
       flagged: r.flagged,
     };
@@ -133,8 +134,8 @@ export function toChatMessage(r: DbMessage, myId: string): ChatMessage {
     kind: r.kind,
     text: r.content ?? (r.kind === "voice" ? "[语音消息]" : ""),
     translation: r.translation ?? undefined,
-    audioUrl: r.audio_url ?? undefined,
-    mediaUrl: r.media_url ?? undefined,
+    audioUrl: r.audio_url ? proxiedMediaUrl(r.audio_url) : undefined,
+    mediaUrl: r.media_url ? proxiedMediaUrl(r.media_url) : undefined,
     durationSec: r.duration_sec ?? undefined,
     time: timeLabel(r.created_at),
     flagged: r.flagged,
