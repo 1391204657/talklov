@@ -74,6 +74,17 @@ function pickSpeechVoice(
   return null;
 }
 
+const SILENT_WAV =
+  "data:audio/wav;base64,UklGRigAAABXQVZFZm10IBIAAAABAAEARKwAAIhYAQACABAAAABkYXRhAgAAAAEA";
+
+function isIosDevice(): boolean {
+  if (typeof navigator === "undefined") return false;
+  return (
+    /iPad|iPhone|iPod/.test(navigator.userAgent) ||
+    (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1)
+  );
+}
+
 function cleanSpeechText(raw: string): string {
   return raw.replace(/^↩️ [^\n]*\n/, "").trim();
 }
@@ -153,6 +164,8 @@ export default function Chat() {
   const audioPlayerRef = useRef<HTMLAudioElement | null>(null);
   const utteranceRef = useRef<SpeechSynthesisUtterance | null>(null);
   const voicesRef = useRef<SpeechSynthesisVoice[]>([]);
+  const serverTtsRef = useRef(false);
+  const iosSilentHintRef = useRef(false);
   const listRef = useRef<HTMLDivElement | null>(null);
   const imageInputRef = useRef<HTMLInputElement | null>(null);
   const videoInputRef = useRef<HTMLInputElement | null>(null);
@@ -311,9 +324,17 @@ export default function Chat() {
     listRef.current?.scrollTo({ top: listRef.current.scrollHeight });
   }, [messages]);
 
-  // Preload TTS voices and stop any active speech/audio on unmount.
+  // Preload TTS voices, probe server TTS availability, and stop audio on unmount.
   useEffect(() => {
     if (typeof window === "undefined") return;
+    let alive = true;
+    fetch("/api/chat/tts?mode=status")
+      .then((r) => (r.ok ? r.json() : null))
+      .then((d: { enabled?: boolean } | null) => {
+        if (alive && d?.enabled) serverTtsRef.current = true;
+      })
+      .catch(() => {});
+
     if ("speechSynthesis" in window) {
       const syn = window.speechSynthesis;
       const load = () => {
@@ -322,6 +343,7 @@ export default function Chat() {
       load();
       syn.addEventListener?.("voiceschanged", load);
       return () => {
+        alive = false;
         syn.removeEventListener?.("voiceschanged", load);
         syn.cancel();
         utteranceRef.current = null;
@@ -329,6 +351,7 @@ export default function Chat() {
       };
     }
     return () => {
+      alive = false;
       audioPlayerRef.current?.pause();
     };
   }, []);
@@ -459,23 +482,15 @@ export default function Chat() {
     if (typeof window !== "undefined" && "speechSynthesis" in window) {
       window.speechSynthesis.cancel();
     }
+    if (speakingId !== null && audioPlayerRef.current) {
+      audioPlayerRef.current.pause();
+      audioPlayerRef.current = null;
+    }
     utteranceRef.current = null;
     setSpeakingId(null);
   };
 
   const speak = (id: string, rawText: string) => {
-    if (
-      typeof window === "undefined" ||
-      !("speechSynthesis" in window) ||
-      typeof SpeechSynthesisUtterance === "undefined"
-    ) {
-      showToast(
-        locale === "en"
-          ? "Read-aloud is not supported in this browser."
-          : "当前浏览器不支持朗读功能"
-      );
-      return;
-    }
     if (speakingId === id) {
       stopSpeaking();
       return;
@@ -490,19 +505,93 @@ export default function Chat() {
       setDraftPlaying(false);
     }
 
+    const lang = /[\u4e00-\u9fa5]/.test(text) ? "zh-CN" : "en-US";
+
+    // Prefer server-side MP3 TTS when configured: uses <audio> Playback session
+    // so iPhone standalone PWA plays out loud even with the silent switch on.
+    if (serverTtsRef.current && userId) {
+      if (typeof window !== "undefined" && "speechSynthesis" in window) {
+        window.speechSynthesis.cancel();
+      }
+      utteranceRef.current = null;
+      const audio = new Audio(
+        `/api/chat/tts?text=${encodeURIComponent(text.slice(0, 500))}&lang=${encodeURIComponent(lang)}`
+      );
+      audio.preload = "auto";
+      audioPlayerRef.current = audio;
+      setSpeakingId(id);
+      audio.onended = () => {
+        if (audioPlayerRef.current === audio) {
+          audioPlayerRef.current = null;
+          setSpeakingId(null);
+        }
+      };
+      audio.onerror = () => {
+        if (audioPlayerRef.current === audio) {
+          audioPlayerRef.current = null;
+          setSpeakingId(null);
+        }
+        showToast(
+          locale === "en"
+            ? "Read-aloud failed. Please try again."
+            : "朗读失败，请再试一次"
+        );
+      };
+      audio.play().catch(() => {
+        if (audioPlayerRef.current === audio) {
+          audioPlayerRef.current = null;
+          setSpeakingId(null);
+        }
+        showToast(
+          locale === "en"
+            ? "Tap again to play audio."
+            : "播放被拦截，请再点一次"
+        );
+      });
+      return;
+    }
+
+    if (
+      typeof window === "undefined" ||
+      !("speechSynthesis" in window) ||
+      typeof SpeechSynthesisUtterance === "undefined"
+    ) {
+      showToast(
+        locale === "en"
+          ? "Read-aloud is not supported in this browser."
+          : "当前浏览器不支持朗读功能"
+      );
+      return;
+    }
+
     try {
+      const ios = isIosDevice();
+      if (ios) {
+        // Nudge iOS WebKit audio session toward Playback within the tap gesture.
+        const wake = new Audio(SILENT_WAV);
+        wake.play().catch(() => {});
+      }
+
       const syn = window.speechSynthesis;
       const wasActive = syn.speaking || syn.pending;
       if (wasActive) syn.cancel();
       if (syn.paused) syn.resume();
 
-      const lang = /[\u4e00-\u9fa5]/.test(text) ? "zh-CN" : "en-US";
       const u = new SpeechSynthesisUtterance(text);
-      const voices = syn.getVoices();
-      if (voices.length) voicesRef.current = voices;
-      const voice = pickSpeechVoice(voicesRef.current, lang);
-      u.lang = voice?.lang || lang;
-      if (voice) u.voice = voice;
+      u.volume = 1;
+      u.rate = 1;
+      u.pitch = 1;
+      if (ios) {
+        // On iOS Safari / PWA, letting iOS pick its default installed voice via lang
+        // avoids silent/uninstalled voice handles returned by getVoices().
+        u.lang = lang;
+      } else {
+        const voices = syn.getVoices();
+        if (voices.length) voicesRef.current = voices;
+        const voice = pickSpeechVoice(voicesRef.current, lang);
+        u.lang = voice?.lang || lang;
+        if (voice) u.voice = voice;
+      }
 
       let started = false;
       u.onstart = () => {
@@ -531,8 +620,17 @@ export default function Chat() {
       setSpeakingId(id);
       syn.speak(u);
 
+      if (ios && !iosSilentHintRef.current) {
+        iosSilentHintRef.current = true;
+        showToast(
+          locale === "en"
+            ? "Tip: Turn off iPhone Silent Mode for read-aloud."
+            : "提示：若无声请关闭 iPhone 静音开关"
+        );
+      }
+
       // Chromium occasionally drops an utterance queued on the same tick as cancel().
-      if (wasActive) {
+      if (wasActive && !ios) {
         window.setTimeout(() => {
           if (utteranceRef.current === u && !started && !syn.speaking && !syn.pending) {
             syn.resume();
@@ -1017,10 +1115,72 @@ export default function Chat() {
     kind: "image" | "video",
     mediaUrl: string
   ) => {
+    if (isBanned) {
+      showToast(
+        locale === "en"
+          ? "Account restricted — can’t send messages."
+          : "账号已受限，无法发送消息。"
+      );
+      return;
+    }
     if (kind === "image") {
       const mod = await moderateContent({ imageDataUrl: mediaUrl });
       if (!mod.allowed) {
         alert(mod.reason || "图片未通过安全审核，无法发送。");
+        return;
+      }
+      if (useBackend) {
+        let convId = conversationId;
+        if (!convId && profile) {
+          try {
+            const conv = await resolveConversation(profile.id);
+            if (conv?.status === "accepted") {
+              convId = conv.id;
+              setConversationId(conv.id);
+            }
+          } catch {
+            // handled below
+          }
+        }
+        if (!convId) {
+          showToast(
+            locale === "en"
+              ? "Wait until they accept your greeting to send photos."
+              : "对方接受打招呼后才能发送图片"
+          );
+          return;
+        }
+        try {
+          const res = await fetch("/api/chat/image", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ conversationId: convId, imageDataUrl: mediaUrl }),
+          });
+          const data = (await res.json().catch(() => null)) as {
+            ok?: boolean;
+            error?: string;
+            message?: DbMessage;
+          } | null;
+          if (!res.ok || !data?.ok) {
+            showToast(
+              data?.error ||
+                (locale === "en" ? "Failed to send photo." : "图片发送失败，请重试")
+            );
+            return;
+          }
+          if (data.message && userId) {
+            const saved = toChatMessage(data.message, userId);
+            setMessages((prev) =>
+              prev.some((x) => x.id === saved.id) ? prev : [...prev, saved]
+            );
+          }
+        } catch {
+          showToast(
+            locale === "en"
+              ? "Network error while sending photo."
+              : "网络异常，图片发送失败，请重试"
+          );
+        }
         return;
       }
     }

@@ -54,9 +54,10 @@ export interface DbMessage {
   id: string;
   conversation_id: string;
   sender_id: string;
-  kind: "text" | "voice";
+  kind: "text" | "voice" | "image" | "video";
   content: string | null;
   audio_url: string | null;
+  media_url?: string | null;
   duration_sec: number | null;
   translation: string | null;
   flagged: boolean;
@@ -106,6 +107,26 @@ export function toProfile(r: DbProfile): Profile {
 }
 
 export function toChatMessage(r: DbMessage, myId: string): ChatMessage {
+  const fallbackImageUrl =
+    r.kind === "text" &&
+    r.content === "[图片]" &&
+    typeof r.audio_url === "string" &&
+    /^https?:\/\//i.test(r.audio_url)
+      ? r.audio_url
+      : null;
+
+  if (r.kind === "image" || fallbackImageUrl) {
+    return {
+      id: r.id,
+      fromMe: r.sender_id === myId,
+      kind: "image",
+      text: r.content ?? "[图片]",
+      mediaUrl: r.media_url ?? fallbackImageUrl ?? undefined,
+      time: timeLabel(r.created_at),
+      flagged: r.flagged,
+    };
+  }
+
   return {
     id: r.id,
     fromMe: r.sender_id === myId,
@@ -113,6 +134,7 @@ export function toChatMessage(r: DbMessage, myId: string): ChatMessage {
     text: r.content ?? (r.kind === "voice" ? "[语音消息]" : ""),
     translation: r.translation ?? undefined,
     audioUrl: r.audio_url ?? undefined,
+    mediaUrl: r.media_url ?? undefined,
     durationSec: r.duration_sec ?? undefined,
     time: timeLabel(r.created_at),
     flagged: r.flagged,
