@@ -311,6 +311,28 @@ export default function Chat() {
     listRef.current?.scrollTo({ top: listRef.current.scrollHeight });
   }, [messages]);
 
+  // Preload TTS voices and stop any active speech/audio on unmount.
+  useEffect(() => {
+    if (typeof window === "undefined") return;
+    if ("speechSynthesis" in window) {
+      const syn = window.speechSynthesis;
+      const load = () => {
+        voicesRef.current = syn.getVoices();
+      };
+      load();
+      syn.addEventListener?.("voiceschanged", load);
+      return () => {
+        syn.removeEventListener?.("voiceschanged", load);
+        syn.cancel();
+        utteranceRef.current = null;
+        audioPlayerRef.current?.pause();
+      };
+    }
+    return () => {
+      audioPlayerRef.current?.pause();
+    };
+  }, []);
+
   if (profileLoading && !profile) {
     return (
       <main className="flex flex-1 items-center justify-center text-sm text-muted">
@@ -432,22 +454,6 @@ export default function Chat() {
     setToast(msg);
     window.setTimeout(() => setToast(null), 2200);
   };
-
-  useEffect(() => {
-    if (typeof window === "undefined" || !("speechSynthesis" in window)) return;
-    const syn = window.speechSynthesis;
-    const load = () => {
-      voicesRef.current = syn.getVoices();
-    };
-    load();
-    syn.addEventListener?.("voiceschanged", load);
-    return () => {
-      syn.removeEventListener?.("voiceschanged", load);
-      syn.cancel();
-      utteranceRef.current = null;
-      audioPlayerRef.current?.pause();
-    };
-  }, []);
 
   const stopSpeaking = () => {
     if (typeof window !== "undefined" && "speechSynthesis" in window) {
