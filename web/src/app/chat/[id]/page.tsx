@@ -31,6 +31,8 @@ import {
   fetchMessages,
   sendMessage as dbSendMessage,
   subscribeMessages,
+  toChatMessage,
+  type DbMessage,
 } from "@/lib/db";
 import {
   playMessageSound,
@@ -55,13 +57,25 @@ function scanHardScam(text: string) {
   return SCAM_HARD_BLOCK.some((p) => lower.includes(p.toLowerCase()));
 }
 
-function speak(text: string) {
-  try {
-    const u = new SpeechSynthesisUtterance(text);
-    u.lang = /[\u4e00-\u9fa5]/.test(text) ? "zh-CN" : "en-US";
-    window.speechSynthesis.cancel();
-    window.speechSynthesis.speak(u);
-  } catch {}
+function pickSpeechVoice(
+  voices: SpeechSynthesisVoice[],
+  lang: string
+): SpeechSynthesisVoice | null {
+  if (!voices.length) return null;
+  const target = lang.toLowerCase();
+  const prefix = target.split("-")[0];
+  const exact = voices.filter((v) => v.lang.toLowerCase().replace("_", "-") === target);
+  if (exact.length) return exact.find((v) => v.localService) ?? exact[0];
+  const sameLang = voices.filter((v) =>
+    v.lang.toLowerCase().replace("_", "-").startsWith(`${prefix}-`) ||
+    v.lang.toLowerCase() === prefix
+  );
+  if (sameLang.length) return sameLang.find((v) => v.localService) ?? sameLang[0];
+  return null;
+}
+
+function cleanSpeechText(raw: string): string {
+  return raw.replace(/^↩️ [^\n]*\n/, "").trim();
 }
 
 export default function Chat() {
@@ -117,14 +131,17 @@ export default function Chat() {
   const [recording, setRecording] = useState(false);
   const [recSecs, setRecSecs] = useState(0);
   const [playingId, setPlayingId] = useState<string | null>(null);
+  const [speakingId, setSpeakingId] = useState<string | null>(null);
   const [attachOpen, setAttachOpen] = useState(false);
   const [mediaBusy, setMediaBusy] = useState(false);
   const [lightboxSrc, setLightboxSrc] = useState<string | null>(null);
   const [voiceDraft, setVoiceDraft] = useState<{
     url: string;
+    blob: Blob;
     secs: number;
   } | null>(null);
   const [draftPlaying, setDraftPlaying] = useState(false);
+  const [voiceSending, setVoiceSending] = useState(false);
   const [menuMsg, setMenuMsg] = useState<ChatMessage | null>(null);
   const [replyTo, setReplyTo] = useState<ChatMessage | null>(null);
   const [toast, setToast] = useState<string | null>(null);
@@ -134,6 +151,8 @@ export default function Chat() {
   const recTimer = useRef<ReturnType<typeof setInterval> | null>(null);
   const recSecsRef = useRef(0);
   const audioPlayerRef = useRef<HTMLAudioElement | null>(null);
+  const utteranceRef = useRef<SpeechSynthesisUtterance | null>(null);
+  const voicesRef = useRef<SpeechSynthesisVoice[]>([]);
   const listRef = useRef<HTMLDivElement | null>(null);
   const imageInputRef = useRef<HTMLInputElement | null>(null);
   const videoInputRef = useRef<HTMLInputElement | null>(null);
@@ -414,6 +433,118 @@ export default function Chat() {
     window.setTimeout(() => setToast(null), 2200);
   };
 
+  useEffect(() => {
+    if (typeof window === "undefined" || !("speechSynthesis" in window)) return;
+    const syn = window.speechSynthesis;
+    const load = () => {
+      voicesRef.current = syn.getVoices();
+    };
+    load();
+    syn.addEventListener?.("voiceschanged", load);
+    return () => {
+      syn.removeEventListener?.("voiceschanged", load);
+      syn.cancel();
+      utteranceRef.current = null;
+      audioPlayerRef.current?.pause();
+    };
+  }, []);
+
+  const stopSpeaking = () => {
+    if (typeof window !== "undefined" && "speechSynthesis" in window) {
+      window.speechSynthesis.cancel();
+    }
+    utteranceRef.current = null;
+    setSpeakingId(null);
+  };
+
+  const speak = (id: string, rawText: string) => {
+    if (
+      typeof window === "undefined" ||
+      !("speechSynthesis" in window) ||
+      typeof SpeechSynthesisUtterance === "undefined"
+    ) {
+      showToast(
+        locale === "en"
+          ? "Read-aloud is not supported in this browser."
+          : "当前浏览器不支持朗读功能"
+      );
+      return;
+    }
+    if (speakingId === id) {
+      stopSpeaking();
+      return;
+    }
+    const text = cleanSpeechText(rawText);
+    if (!text) return;
+
+    if (audioPlayerRef.current) {
+      audioPlayerRef.current.pause();
+      audioPlayerRef.current = null;
+      setPlayingId(null);
+      setDraftPlaying(false);
+    }
+
+    try {
+      const syn = window.speechSynthesis;
+      const wasActive = syn.speaking || syn.pending;
+      if (wasActive) syn.cancel();
+      if (syn.paused) syn.resume();
+
+      const lang = /[\u4e00-\u9fa5]/.test(text) ? "zh-CN" : "en-US";
+      const u = new SpeechSynthesisUtterance(text);
+      const voices = syn.getVoices();
+      if (voices.length) voicesRef.current = voices;
+      const voice = pickSpeechVoice(voicesRef.current, lang);
+      u.lang = voice?.lang || lang;
+      if (voice) u.voice = voice;
+
+      let started = false;
+      u.onstart = () => {
+        started = true;
+      };
+      u.onend = () => {
+        if (utteranceRef.current === u) {
+          utteranceRef.current = null;
+          setSpeakingId(null);
+        }
+      };
+      u.onerror = (ev) => {
+        if (utteranceRef.current === u) {
+          utteranceRef.current = null;
+          setSpeakingId(null);
+        }
+        if (ev.error === "canceled" || ev.error === "interrupted") return;
+        showToast(
+          locale === "en"
+            ? "Read-aloud failed. Check volume or system voices."
+            : "朗读失败，请检查音量或系统语音设置"
+        );
+      };
+
+      utteranceRef.current = u;
+      setSpeakingId(id);
+      syn.speak(u);
+
+      // Chromium occasionally drops an utterance queued on the same tick as cancel().
+      if (wasActive) {
+        window.setTimeout(() => {
+          if (utteranceRef.current === u && !started && !syn.speaking && !syn.pending) {
+            syn.resume();
+            syn.speak(u);
+          }
+        }, 120);
+      }
+    } catch {
+      utteranceRef.current = null;
+      setSpeakingId(null);
+      showToast(
+        locale === "en"
+          ? "Read-aloud failed. Please try again."
+          : "朗读失败，请再试一次"
+      );
+    }
+  };
+
   const clearLongPress = () => {
     if (longPressTimer.current) {
       clearTimeout(longPressTimer.current);
@@ -633,6 +764,7 @@ export default function Chat() {
 
   // --- Record & send a voice message ---
   const startRecording = async () => {
+    stopSpeaking();
     try {
       const stream = await navigator.mediaDevices.getUserMedia({
         audio: {
@@ -651,7 +783,7 @@ export default function Chat() {
       mr.onstop = () => {
         const type = mr.mimeType || mime || "audio/webm";
         const blob = new Blob(chunksRef.current, { type });
-        const secs = recSecsRef.current;
+        const secs = Math.max(1, recSecsRef.current);
         stream.getTracks().forEach((t) => t.stop());
         if (!blob.size) {
           alert("没录到声音，请按住再试一次。");
@@ -661,10 +793,10 @@ export default function Chat() {
           try {
             // data URL plays more reliably than blob: on iOS Safari / PWA
             const url = await blobToDataUrl(blob);
-            setVoiceDraft({ url, secs });
+            setVoiceDraft({ url, blob, secs });
           } catch {
             const url = URL.createObjectURL(blob);
-            setVoiceDraft({ url, secs });
+            setVoiceDraft({ url, blob, secs });
           }
         })();
       };
@@ -703,6 +835,7 @@ export default function Chat() {
 
   const previewVoiceDraft = async () => {
     if (!voiceDraft?.url) return;
+    stopSpeaking();
     try {
       if (audioPlayerRef.current) {
         audioPlayerRef.current.pause();
@@ -727,13 +860,99 @@ export default function Chat() {
     }
   };
 
-  const sendVoiceDraft = () => {
-    if (!voiceDraft) return;
+  const sendVoiceDraft = async () => {
+    if (!voiceDraft || voiceSending) return;
+    if (isBanned) {
+      showToast(
+        locale === "en"
+          ? "Account restricted — can’t send messages."
+          : "账号已受限，无法发送消息。"
+      );
+      return;
+    }
     if (audioPlayerRef.current) {
       audioPlayerRef.current.pause();
       audioPlayerRef.current = null;
     }
     setDraftPlaying(false);
+
+    if (useBackend) {
+      let convId = conversationId;
+      if (!convId && profile) {
+        try {
+          const conv = await resolveConversation(profile.id);
+          if (conv?.status === "accepted") {
+            convId = conv.id;
+            setConversationId(conv.id);
+          }
+        } catch {
+          // handled below
+        }
+      }
+      if (!convId) {
+        showToast(
+          locale === "en"
+            ? "Wait until they accept your greeting to send voice."
+            : "对方接受打招呼后才能发送语音"
+        );
+        return;
+      }
+
+      setVoiceSending(true);
+      try {
+        const mime = voiceDraft.blob.type || "";
+        const ext =
+          mime.includes("mp4") || mime.includes("m4a")
+            ? "m4a"
+            : mime.includes("aac")
+              ? "aac"
+              : mime.includes("ogg")
+                ? "ogg"
+                : "webm";
+        const fd = new FormData();
+        fd.append("file", voiceDraft.blob, `voice.${ext}`);
+        fd.append("conversationId", convId);
+        fd.append("durationSec", String(voiceDraft.secs));
+
+        const res = await fetch("/api/chat/voice", {
+          method: "POST",
+          body: fd,
+        });
+        const data = (await res.json().catch(() => null)) as {
+          ok?: boolean;
+          error?: string;
+          message?: DbMessage;
+        } | null;
+
+        if (!res.ok || !data?.ok) {
+          showToast(
+            data?.error ||
+              (locale === "en"
+                ? "Failed to send voice message."
+                : "语音发送失败，请重试")
+          );
+          return;
+        }
+
+        if (data.message && userId) {
+          const saved = toChatMessage(data.message, userId);
+          setMessages((prev) =>
+            prev.some((x) => x.id === saved.id) ? prev : [...prev, saved]
+          );
+        }
+        setVoiceDraft(null);
+      } catch {
+        showToast(
+          locale === "en"
+            ? "Network error while sending voice."
+            : "网络异常，语音发送失败，请重试"
+        );
+      } finally {
+        setVoiceSending(false);
+      }
+      return;
+    }
+
     setMessages((m) => [
       ...m,
       {
@@ -763,6 +982,7 @@ export default function Chat() {
       alert("这条语音还不能播放。");
       return;
     }
+    stopSpeaking();
     try {
       if (audioPlayerRef.current) {
         audioPlayerRef.current.pause();
@@ -1105,7 +1325,14 @@ export default function Chat() {
                   </button>
                 )}
                 {m.kind !== "voice" && m.kind !== "image" && m.kind !== "video" && (
-                  <button onClick={() => speak(m.text)}><svg viewBox="0 0 16 16" className="mr-0.5 inline h-3.5 w-3.5" fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" strokeLinejoin="round"><path d="M3 6h2l4-3v10L5 10H3a1 1 0 0 1-1-1V7a1 1 0 0 1 1-1Z" /><path d="M11 5.5a3.5 3.5 0 0 1 0 5" /></svg>朗读</button>
+                  <button
+                    type="button"
+                    onClick={() => speak(m.id, m.text)}
+                    className={speakingId === m.id ? "text-accent font-medium" : undefined}
+                  >
+                    <svg viewBox="0 0 16 16" className="mr-0.5 inline h-3.5 w-3.5" fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" strokeLinejoin="round"><path d="M3 6h2l4-3v10L5 10H3a1 1 0 0 1-1-1V7a1 1 0 0 1 1-1Z" /><path d="M11 5.5a3.5 3.5 0 0 1 0 5" /></svg>
+                    {speakingId === m.id ? "停止" : "朗读"}
+                  </button>
                 )}
                 {!m.fromMe && m.kind !== "voice" && m.kind !== "image" && m.kind !== "video" && (
                   <button
@@ -1412,17 +1639,19 @@ export default function Chat() {
             </button>
             <button
               type="button"
+              disabled={voiceSending}
               onClick={discardVoiceDraft}
-              className="h-10 shrink-0 rounded-full border border-line px-3 text-xs text-muted"
+              className="h-10 shrink-0 rounded-full border border-line px-3 text-xs text-muted disabled:opacity-50"
             >
               重录
             </button>
             <button
               type="button"
-              onClick={sendVoiceDraft}
-              className="btn-grad h-10 shrink-0 rounded-full px-3.5 text-sm font-semibold"
+              disabled={voiceSending}
+              onClick={() => void sendVoiceDraft()}
+              className="btn-grad h-10 shrink-0 rounded-full px-3.5 text-sm font-semibold disabled:opacity-60"
             >
-              发送
+              {voiceSending ? "发送中…" : "发送"}
             </button>
           </div>
         ) : (
