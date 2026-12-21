@@ -171,7 +171,7 @@ export default function MarketingHome() {
         <div className="mx-auto max-w-3xl px-4 sm:px-6">
           <div className="rounded-[2rem] border border-line bg-[linear-gradient(145deg,rgba(240,160,189,0.25),rgba(155,140,242,0.18),rgba(155,184,245,0.22))] p-8 text-center backdrop-blur sm:p-12">
             <Image
-              src="/brand/talklov-logo.png"
+              src="/brand/talklov-logo.webp"
               alt=""
               width={64}
               height={64}
