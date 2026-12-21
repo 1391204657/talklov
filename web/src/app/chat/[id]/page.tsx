@@ -94,13 +94,19 @@ function cleanSpeechText(raw: string): string {
 }
 
 function ChatVideo({ src }: { src: string }) {
-  const [playSrc, setPlaySrc] = useState(src);
+  const remote = /^https?:\/\//i.test(src);
+  const [playSrc, setPlaySrc] = useState(remote ? "" : src);
 
   useEffect(() => {
     let objectUrl = "";
     let cancelled = false;
-    setPlaySrc(src);
-    if (!/^https?:\/\//i.test(src)) return;
+    if (!/^https?:\/\//i.test(src)) {
+      setPlaySrc(src);
+      return;
+    }
+    // Wait for the AAC copy. Starting on the original lets Edge lock onto
+    // the iPhone spatial-audio track and stay silent.
+    setPlaySrc("");
     void resolvePlayableVideoUrl(src)
       .then((next) => {
         if (cancelled) {
@@ -110,12 +116,18 @@ function ChatVideo({ src }: { src: string }) {
         if (next.startsWith("blob:")) objectUrl = next;
         setPlaySrc(next);
       })
-      .catch(() => {});
+      .catch(() => {
+        if (!cancelled) setPlaySrc(src);
+      });
     return () => {
       cancelled = true;
       if (objectUrl) URL.revokeObjectURL(objectUrl);
     };
   }, [src]);
+
+  if (!playSrc) {
+    return <div className="h-40 w-56 max-w-full bg-black" aria-hidden />;
+  }
 
   return (
     <video

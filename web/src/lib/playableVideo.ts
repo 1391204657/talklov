@@ -99,9 +99,17 @@ function sampleCodec(buf: Uint8Array, trak: Box): string | null {
   return fourcc(buf, entry + 4);
 }
 
-function enableTrack(trakBytes: Uint8Array) {
+function trackHeader(trakBytes: Uint8Array): Box | null {
   const boxes = readBoxes(trakBytes, 0, trakBytes.length);
-  const tkhd = boxes?.find((box) => box.type === "tkhd");
+  const trak = boxes?.length === 1 && boxes[0].type === "trak" ? boxes[0] : null;
+  if (!trak) return null;
+  // tkhd sits inside the trak, not beside it.
+  const kids = readBoxes(trakBytes, trak.start + trak.header, trak.end);
+  return kids?.find((box) => box.type === "tkhd") ?? null;
+}
+
+function enableTrack(trakBytes: Uint8Array) {
+  const tkhd = trackHeader(trakBytes);
   if (!tkhd || tkhd.start + tkhd.header + 4 > tkhd.end) return;
   // flags occupy the low 24 bits; bit 0 means the track is enabled.
   trakBytes[tkhd.start + tkhd.header + 3] |= 1;
@@ -223,8 +231,7 @@ export function makePlayableMp4(input: Uint8Array): PlayableVideo {
 }
 
 function findTkhdFlagByte(trakBytes: Uint8Array): number {
-  const boxes = readBoxes(trakBytes, 0, trakBytes.length);
-  const tkhd = boxes?.find((box) => box.type === "tkhd");
+  const tkhd = trackHeader(trakBytes);
   if (!tkhd) return 0;
   return tkhd.start + tkhd.header + 3;
 }
