@@ -115,6 +115,28 @@ export function toChatMessage(r: DbMessage, myId: string): ChatMessage {
       ? r.audio_url
       : null;
 
+  const fallbackVideoUrl =
+    r.kind === "text" &&
+    r.content === "[视频]" &&
+    typeof (r.media_url || r.audio_url) === "string" &&
+    /^https?:\/\//i.test(String(r.media_url || r.audio_url))
+      ? String(r.media_url || r.audio_url)
+      : null;
+
+  if (r.kind === "video" || fallbackVideoUrl) {
+    const rawMedia = r.media_url ?? fallbackVideoUrl ?? undefined;
+    return {
+      id: r.id,
+      fromMe: r.sender_id === myId,
+      kind: "video",
+      text: r.content ?? "[视频]",
+      mediaUrl: rawMedia ? proxiedMediaUrl(rawMedia) : undefined,
+      durationSec: r.duration_sec ?? undefined,
+      time: timeLabel(r.created_at),
+      flagged: r.flagged,
+    };
+  }
+
   if (r.kind === "image" || fallbackImageUrl) {
     const rawMedia = r.media_url ?? fallbackImageUrl ?? undefined;
     return {

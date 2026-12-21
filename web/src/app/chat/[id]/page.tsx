@@ -14,6 +14,7 @@ import MessageActionMenu, {
   type MessageAction,
 } from "@/components/MessageActionMenu";
 import { compressImageFile } from "@/lib/photoUpload";
+import { prepareChatVideo } from "@/lib/videoUpload";
 import { useCallOptional } from "@/components/calls/CallProvider";
 import { moderateContent } from "@/lib/moderation/client";
 import {
@@ -170,6 +171,9 @@ export default function Chat() {
   const listRef = useRef<HTMLDivElement | null>(null);
   const imageInputRef = useRef<HTMLInputElement | null>(null);
   const videoInputRef = useRef<HTMLInputElement | null>(null);
+  const pendingVideoRef = useRef<
+    Record<string, { blob: Blob; contentType: string; durationSec: number }>
+  >({});
   const longPressTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const longPressMoved = useRef(false);
 
@@ -311,9 +315,15 @@ export default function Chat() {
                   (x) =>
                     x.fromMe &&
                     (x.status === "sending" || x.status === "failed") &&
+                    (x.kind || "text") === (m.kind || "text") &&
                     (x.sendPayload || x.text) === m.text
                 );
                 if (i >= 0) {
+                  const local = prev[i];
+                  if (local.mediaUrl?.startsWith("blob:")) {
+                    URL.revokeObjectURL(local.mediaUrl);
+                  }
+                  delete pendingVideoRef.current[local.id];
                   const next = prev.slice();
                   next[i] = { ...m, status: "sent" };
                   return next;
@@ -1348,23 +1358,225 @@ export default function Chat() {
     }
   };
 
+  const uploadChatVideo = async (
+    localId: string,
+    pending: { blob: Blob; contentType: string; durationSec: number },
+    previewUrl: string
+  ) => {
+    let convId = conversationId;
+    if (!convId && profile) {
+      const conv = await resolveConversation(profile.id);
+      if (conv?.status === "accepted") {
+        convId = conv.id;
+        setConversationId(conv.id);
+      }
+    }
+    if (!convId) {
+      throw new Error(
+        locale === "en"
+          ? "Wait until they accept your greeting to send videos."
+          : "对方接受打招呼后才能发送视频"
+      );
+    }
+
+    const signRes = await fetch("/api/chat/video", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        step: "sign",
+        conversationId: convId,
+        contentType: pending.contentType,
+        size: pending.blob.size,
+        durationSec: pending.durationSec,
+      }),
+    });
+    const signed = (await signRes.json().catch(() => null)) as {
+      ok?: boolean;
+      error?: string;
+      path?: string;
+      signedUrl?: string;
+    } | null;
+    if (!signRes.ok || !signed?.ok || !signed.signedUrl || !signed.path) {
+      throw new Error(
+        signed?.error ||
+          (locale === "en" ? "Failed to send video." : "视频发送失败，请重试")
+      );
+    }
+
+    let uploaded = await fetch(signed.signedUrl, {
+      method: "PUT",
+      headers: { "Content-Type": pending.contentType },
+      body: pending.blob,
+    });
+    if (!uploaded.ok) {
+      const form = new FormData();
+      form.append("cacheControl", "3600");
+      form.append("", pending.blob);
+      uploaded = await fetch(signed.signedUrl, { method: "PUT", body: form });
+    }
+    if (!uploaded.ok) {
+      throw new Error(
+        locale === "en"
+          ? "Video upload failed. Check your network and retry."
+          : "视频上传失败，请检查网络后重试"
+      );
+    }
+
+    const doneRes = await fetch("/api/chat/video", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        step: "complete",
+        conversationId: convId,
+        path: signed.path,
+        durationSec: pending.durationSec,
+      }),
+    });
+    const done = (await doneRes.json().catch(() => null)) as {
+      ok?: boolean;
+      error?: string;
+      message?: DbMessage;
+    } | null;
+    if (!doneRes.ok || !done?.ok || !done.message || !userId) {
+      throw new Error(
+        done?.error ||
+          (locale === "en" ? "Failed to send video." : "视频发送失败，请重试")
+      );
+    }
+
+    const saved = toChatMessage(done.message, userId);
+    delete pendingVideoRef.current[localId];
+    setMessages((prev) => {
+      const local = prev.find((m) => m.id === localId);
+      if (local?.mediaUrl?.startsWith("blob:") && local.mediaUrl !== saved.mediaUrl) {
+        URL.revokeObjectURL(local.mediaUrl);
+      } else if (previewUrl.startsWith("blob:") && previewUrl !== saved.mediaUrl) {
+        URL.revokeObjectURL(previewUrl);
+      }
+      if (prev.some((m) => m.id === saved.id)) {
+        return prev.filter((m) => m.id !== localId);
+      }
+      return prev.map((m) =>
+        m.id === localId ? { ...saved, status: "sent" } : m
+      );
+    });
+    if (profile) {
+      upsertLocalConvo({
+        otherId: profile.id,
+        name: profile.name,
+        photo: profile.photo,
+        preview: "[视频]",
+        unread: 0,
+      });
+    }
+  };
+
+  const resendVideo = (msg: ChatMessage) => {
+    const pending = pendingVideoRef.current[msg.id];
+    if (!useBackend || msg.status !== "failed" || !pending || !msg.mediaUrl) {
+      showToast(
+        locale === "en"
+          ? "This video can’t be resent. Please pick it again."
+          : "这条视频无法重发，请重新选择。"
+      );
+      return;
+    }
+    setMessages((prev) =>
+      prev.map((m) => (m.id === msg.id ? { ...m, status: "sending" } : m))
+    );
+    void uploadChatVideo(msg.id, pending, msg.mediaUrl).catch((err: unknown) => {
+      setMessages((prev) =>
+        prev.map((m) => (m.id === msg.id ? { ...m, status: "failed" } : m))
+      );
+      showToast(
+        err instanceof Error && err.message
+          ? err.message
+          : locale === "en"
+            ? "Failed to send video."
+            : "视频发送失败，请重试"
+      );
+    });
+  };
+
   const onPickVideos = async (files: FileList | null) => {
     setAttachOpen(false);
     if (!files?.length) return;
     const file = files[0];
-    if (!file?.type.startsWith("video/")) {
-      alert("请选择视频文件。");
+    const looksLikeVideo =
+      !!file &&
+      (file.type.startsWith("video/") ||
+        /\.(mp4|mov|m4v|webm|3gp)$/i.test(file.name || ""));
+    if (!looksLikeVideo) {
+      alert(locale === "en" ? "Please choose a video." : "请选择视频文件。");
       return;
     }
-    // Soft limit for demo / local storage friendliness
-    if (file.size > 40 * 1024 * 1024) {
-      alert("视频请控制在 40MB 以内（演示版）。");
+    if (isBanned) {
+      showToast(
+        locale === "en"
+          ? "Account restricted — can’t send messages."
+          : "账号已受限，无法发送消息。"
+      );
       return;
     }
     setMediaBusy(true);
     try {
-      const url = URL.createObjectURL(file);
-      sendMediaMessage("video", url);
+      const prepared = await prepareChatVideo(file);
+      if (!useBackend) {
+        await sendMediaMessage("video", prepared.previewUrl);
+        return;
+      }
+      const localId = `v${Date.now()}`;
+      pendingVideoRef.current[localId] = {
+        blob: prepared.blob,
+        contentType: prepared.contentType,
+        durationSec: prepared.durationSec,
+      };
+      setMessages((prev) => [
+        ...prev,
+        {
+          id: localId,
+          fromMe: true,
+          kind: "video",
+          text: "[视频]",
+          mediaUrl: prepared.previewUrl,
+          durationSec: prepared.durationSec,
+          time: locale === "en" ? "Just now" : "刚刚",
+          status: "sending",
+        },
+      ]);
+      try {
+        await uploadChatVideo(
+          localId,
+          pendingVideoRef.current[localId],
+          prepared.previewUrl
+        );
+      } catch (err) {
+        setMessages((prev) =>
+          prev.map((m) => (m.id === localId ? { ...m, status: "failed" } : m))
+        );
+        showToast(
+          err instanceof Error && err.message
+            ? err.message
+            : locale === "en"
+              ? "Failed to send video."
+              : "视频发送失败，请重试"
+        );
+      }
+    } catch (err) {
+      const code = err instanceof Error ? err.message : "";
+      showToast(
+        code === "too-long"
+          ? locale === "en"
+            ? "Keep videos under 30 seconds."
+            : "视频请控制在 30 秒以内。"
+          : code === "too-large"
+            ? locale === "en"
+              ? "Keep videos under 20MB."
+              : "视频请控制在 20MB 以内。"
+            : locale === "en"
+              ? "Couldn’t read this video. Try another clip."
+              : "读不了这段视频，请换一段试试。"
+      );
     } finally {
       setMediaBusy(false);
       if (videoInputRef.current) videoInputRef.current.value = "";
@@ -1502,6 +1714,7 @@ export default function Chat() {
                     src={m.mediaUrl}
                     controls
                     playsInline
+                    preload="metadata"
                     className="max-h-64 max-w-full bg-black"
                   />
                 </div>
@@ -1601,7 +1814,9 @@ export default function Chat() {
                   <button
                     type="button"
                     className="font-medium text-danger"
-                    onClick={() => resendText(m)}
+                    onClick={() =>
+                      m.kind === "video" ? void resendVideo(m) : resendText(m)
+                    }
                   >
                     {locale === "en" ? "Failed · tap to retry" : "发送失败，点击重发"}
                   </button>
