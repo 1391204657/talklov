@@ -1,5 +1,7 @@
 /** Prepare a short chat video for direct upload. Keeps a 4s phone clip sendable. */
 
+import { playableVideoBlob } from "@/lib/playableVideo";
+
 export const CHAT_VIDEO_MAX_SEC = 30;
 /** Phone clips of a few seconds often exceed 20MB; keep the original audio when they fit. */
 export const CHAT_VIDEO_MAX_BYTES = 50 * 1024 * 1024;
@@ -194,6 +196,12 @@ export async function prepareChatVideo(file: File): Promise<PreparedChatVideo> {
   }
   if (blob.size > CHAT_VIDEO_MAX_BYTES) throw new Error("too-large");
   if (blob.size < 32) throw new Error("empty");
+
+  const playable = await playableVideoBlob(blob);
+  if (playable !== blob) {
+    blob = playable;
+    contentType = "video/mp4";
+  }
 
   return {
     blob,

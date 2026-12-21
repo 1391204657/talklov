@@ -2,6 +2,7 @@ import { randomUUID } from "node:crypto";
 import { NextRequest, NextResponse } from "next/server";
 import { getSupabaseServer } from "@/lib/supabase/server";
 import { getSupabaseAdmin } from "@/lib/supabase/admin";
+import { makePlayableMp4 } from "@/lib/playableVideo";
 
 function videoExt(contentType: string): string {
   if (contentType === "video/webm") return "webm";
@@ -12,7 +13,7 @@ function videoExt(contentType: string): string {
 
 export const dynamic = "force-dynamic";
 export const runtime = "nodejs";
-export const maxDuration = 30;
+export const maxDuration = 60;
 
 const BUCKET = "chat-media";
 const MAX_BYTES = 50 * 1024 * 1024;
@@ -194,7 +195,24 @@ export async function POST(req: NextRequest) {
         return NextResponse.json({ error: "视频还没上传完成，请重试" }, { status: 400 });
       }
 
-      const { data: pub } = admin.storage.from(BUCKET).getPublicUrl(path);
+      let storedPath = path;
+      const downloaded = await admin.storage.from(BUCKET).download(path);
+      if (downloaded.data) {
+        const raw = new Uint8Array(await downloaded.data.arrayBuffer());
+        const playable = makePlayableMp4(raw);
+        if (playable.changed) {
+          const playPath = path.replace(/\.[a-z0-9]+$/i, "") + ".play.mp4";
+          const copy = new Uint8Array(playable.bytes.byteLength);
+          copy.set(playable.bytes);
+          const uploadedPlayable = await admin.storage.from(BUCKET).upload(playPath, copy, {
+            contentType: "video/mp4",
+            upsert: true,
+          });
+          if (!uploadedPlayable.error) storedPath = playPath;
+        }
+      }
+
+      const { data: pub } = admin.storage.from(BUCKET).getPublicUrl(storedPath);
       const videoUrl = pub.publicUrl;
 
       let { data: inserted, error: insertErr } = await admin

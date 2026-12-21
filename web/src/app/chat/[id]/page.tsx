@@ -16,6 +16,7 @@ import MessageActionMenu, {
 import { compressImageFile } from "@/lib/photoUpload";
 import { prepareChatVideo } from "@/lib/videoUpload";
 import { enableAudiblePlayback } from "@/lib/mediaPlayback";
+import { resolvePlayableVideoUrl } from "@/lib/playableVideo";
 import { useCallOptional } from "@/components/calls/CallProvider";
 import { moderateContent } from "@/lib/moderation/client";
 import {
@@ -90,6 +91,51 @@ function isIosDevice(): boolean {
 
 function cleanSpeechText(raw: string): string {
   return raw.replace(/^↩️ [^\n]*\n/, "").trim();
+}
+
+function ChatVideo({ src }: { src: string }) {
+  const [playSrc, setPlaySrc] = useState(src);
+
+  useEffect(() => {
+    let objectUrl = "";
+    let cancelled = false;
+    setPlaySrc(src);
+    if (!/^https?:\/\//i.test(src)) return;
+    void resolvePlayableVideoUrl(src)
+      .then((next) => {
+        if (cancelled) {
+          if (next.startsWith("blob:")) URL.revokeObjectURL(next);
+          return;
+        }
+        if (next.startsWith("blob:")) objectUrl = next;
+        setPlaySrc(next);
+      })
+      .catch(() => {});
+    return () => {
+      cancelled = true;
+      if (objectUrl) URL.revokeObjectURL(objectUrl);
+    };
+  }, [src]);
+
+  return (
+    <video
+      src={playSrc}
+      controls
+      playsInline
+      preload="metadata"
+      className="max-h-64 max-w-full bg-black"
+      onPointerDown={(e) => {
+        enableAudiblePlayback();
+        e.currentTarget.muted = false;
+        e.currentTarget.volume = 1;
+      }}
+      onPlay={(e) => {
+        enableAudiblePlayback();
+        e.currentTarget.muted = false;
+        e.currentTarget.volume = 1;
+      }}
+    />
+  );
 }
 
 export default function Chat() {
@@ -1705,23 +1751,7 @@ export default function Chat() {
                     m.fromMe ? "rounded-br-md" : "rounded-bl-md"
                   }`}
                 >
-                  <video
-                    src={m.mediaUrl}
-                    controls
-                    playsInline
-                    preload="metadata"
-                    className="max-h-64 max-w-full bg-black"
-                    onPointerDown={(e) => {
-                      enableAudiblePlayback();
-                      e.currentTarget.muted = false;
-                      e.currentTarget.volume = 1;
-                    }}
-                    onPlay={(e) => {
-                      enableAudiblePlayback();
-                      e.currentTarget.muted = false;
-                      e.currentTarget.volume = 1;
-                    }}
-                  />
+                  <ChatVideo src={m.mediaUrl} />
                 </div>
               ) : m.kind === "voice" ? (
                 <button
