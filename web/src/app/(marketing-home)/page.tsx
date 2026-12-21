@@ -204,6 +204,7 @@ export default function MarketingHome() {
               height={64}
               className="mx-auto h-16 w-16 object-contain"
               unoptimized
+              draggable={false}
             />
             <h2 className="mt-4 text-3xl font-bold">{t.downloadTitle}</h2>
             <p className="mt-2 text-sm text-muted">{t.downloadSub}</p>
