@@ -81,15 +81,20 @@ export default function Discover() {
       {loading && list.length > 0 ? (
         <div className="px-4 pb-1 text-[11px] text-muted">{c.syncing}</div>
       ) : null}
-      {list.length === 0 ? (
+      {list.length === 0 && loading ? (
+        <div className="grid grid-cols-2 gap-3 px-3 pb-6 pt-1" aria-busy="true">
+          {Array.from({ length: 6 }).map((_, i) => (
+            <div
+              key={i}
+              className="aspect-[3/4] animate-pulse rounded-[1.35rem] bg-surface-2"
+            />
+          ))}
+        </div>
+      ) : list.length === 0 ? (
         <div className="p-10 text-center text-sm text-muted">
-          {loading
-            ? locale === "en"
-              ? "Loading…"
-              : "加载中…"
-            : locale === "en"
-              ? "No people here yet — invite the first friends."
-              : "还没有用户，快去邀请第一批种子用户吧～"}
+          {locale === "en"
+            ? "No people here yet — invite the first friends."
+            : "还没有用户，快去邀请第一批种子用户吧～"}
         </div>
       ) : (
         <div className="grid grid-cols-2 gap-3 px-3 pb-6 pt-1">

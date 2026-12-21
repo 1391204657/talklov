@@ -70,22 +70,22 @@ function buildShowcaseFeed(): Profile[] {
 
   // Distinct faces / outfits / scenes for marketing preview (not shared mock avatars)
   return [
-    withPhoto(byId("lin"), "/brand/disc-cn-1.png"), // bob + blazer · cafe
-    withPhoto(byId("jack"), "/brand/disc-us-1.png", {
+    withPhoto(byId("lin"), "/brand/disc-cn-1.webp"), // bob + blazer · cafe
+    withPhoto(byId("jack"), "/brand/disc-us-1.webp", {
       name: "Jake",
       age: 28,
       city: "San Diego, CA",
     }), // curly hair · denim · beach
-    withPhoto(byId("mei"), "/brand/disc-cn-2.png"), // wavy hair · yellow · park
-    withPhoto(byId("ryan"), "/brand/disc-us-2.png", {
+    withPhoto(byId("mei"), "/brand/disc-cn-2.webp"), // wavy hair · yellow · park
+    withPhoto(byId("ryan"), "/brand/disc-us-2.webp", {
       name: "Marcus",
       age: 31,
       city: "Atlanta, GA",
       online: true,
       verified: true,
     }), // Black · olive hoodie · bookstore
-    withPhoto(byId("shan"), "/brand/disc-cn-3.png"), // ponytail · burgundy · night city
-    withPhoto(byId("jack"), "/brand/disc-us-3.png", {
+    withPhoto(byId("shan"), "/brand/disc-cn-3.webp"), // ponytail · burgundy · night city
+    withPhoto(byId("jack"), "/brand/disc-us-3.webp", {
       id: "diego-showcase",
       name: "Diego",
       age: 27,

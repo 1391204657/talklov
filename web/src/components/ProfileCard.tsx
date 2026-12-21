@@ -56,6 +56,7 @@ export default function ProfileCard({ profile }: { profile: Profile }) {
           className="aspect-[3/4] w-full"
           rounded="rounded-[1.35rem]"
           swipeable={false}
+          thumb
         />
         <div className="pointer-events-none absolute inset-x-0 bottom-0 h-2/5 rounded-b-[1.35rem] bg-gradient-to-t from-black/75 via-black/25 to-transparent" />
 

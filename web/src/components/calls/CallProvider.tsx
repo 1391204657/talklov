@@ -18,6 +18,7 @@ import {
   type CallRow,
 } from "@/lib/calls";
 import { useApp } from "@/lib/store";
+import { thumbUrl } from "@/lib/mediaThumb";
 import { getSupabaseBrowser } from "@/lib/supabase/client";
 import { fetchProfile } from "@/lib/db";
 import {
@@ -334,7 +335,7 @@ function IncomingOverlay({
           className="mx-auto mt-6 h-28 w-28 rounded-full bg-cover bg-center bg-white/10 shadow-lg"
           style={
             peer.photo
-              ? { backgroundImage: `url(${peer.photo})` }
+              ? { backgroundImage: `url(${thumbUrl(peer.photo, 384) || peer.photo})` }
               : undefined
           }
         />

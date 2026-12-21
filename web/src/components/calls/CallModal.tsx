@@ -14,6 +14,7 @@ import {
 } from "livekit-client";
 import type { ActiveCallInfo, CallStatus } from "@/lib/calls";
 import { BeautyVideoTrack } from "./BeautyVideoTrack";
+import { thumbUrl } from "@/lib/mediaThumb";
 
 type Props = {
   session: ActiveCallInfo;
@@ -336,7 +337,9 @@ export default function CallModal({
               className="h-32 w-32 rounded-full bg-cover bg-center bg-white/10"
               style={
                 session.peer.photo
-                  ? { backgroundImage: `url(${session.peer.photo})` }
+                  ? {
+                      backgroundImage: `url(${thumbUrl(session.peer.photo, 384) || session.peer.photo})`,
+                    }
                   : undefined
               }
             />

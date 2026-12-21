@@ -40,6 +40,7 @@ function FaceTimePhone({
             className="object-cover object-[center_20%]"
             sizes="220px"
             priority
+            unoptimized
           />
           <HangUpOnly />
         </div>
@@ -57,14 +58,14 @@ export function VideoCallDuo() {
       <FaceTimePhone
         className="relative z-20 origin-bottom scale-[0.82] sm:scale-100"
         rotate="rotate(-5deg)"
-        remoteSrc="/brand/call-cn-woman.png"
+        remoteSrc="/brand/call-cn-woman.webp"
         remoteName="林晓 Lin"
       />
 
       <FaceTimePhone
         className="relative z-10 -ml-10 mt-4 origin-bottom scale-[0.82] sm:-ml-8 sm:mt-6 sm:scale-100"
         rotate="rotate(5deg)"
-        remoteSrc="/brand/call-us-man.png"
+        remoteSrc="/brand/call-us-man.webp"
         remoteName="Jack"
       />
     </div>

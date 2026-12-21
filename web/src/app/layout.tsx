@@ -9,6 +9,7 @@ import BanBanner from "@/components/BanBanner";
 import { CallProvider } from "@/components/calls/CallProvider";
 import InboxBadgeSync from "@/components/InboxBadgeSync";
 import RequireProfilePhoto from "@/components/RequireProfilePhoto";
+import ServiceWorkerRegister from "@/components/ServiceWorkerRegister";
 import { SITE_NAME, SITE_URL, seoCopy } from "@/lib/seo";
 
 export const metadata: Metadata = {
@@ -82,6 +83,7 @@ export default function RootLayout({
             <BanBanner />
             <InboxBadgeSync />
             <RequireProfilePhoto />
+            <ServiceWorkerRegister />
             {children}
             <Suspense fallback={null}>
               <ReferralCapture />

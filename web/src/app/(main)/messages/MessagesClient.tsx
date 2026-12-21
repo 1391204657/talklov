@@ -5,6 +5,7 @@ import { profiles as mockProfiles } from "@/lib/mockData";
 import { useApp } from "@/lib/store";
 import { Profile } from "@/lib/types";
 import MeAvatarButton from "@/components/MeAvatarButton";
+import { thumbUrl } from "@/lib/mediaThumb";
 import {
   acceptIcebreaker,
   declineIcebreaker,
@@ -320,7 +321,9 @@ export default function MessagesClient() {
                   >
                     <div
                       className="h-10 w-10 rounded-full bg-cover bg-center"
-                      style={{ backgroundImage: `url(${p.photo})` }}
+                      style={{
+                        backgroundImage: `url(${thumbUrl(p.photo, 192) || p.photo})`,
+                      }}
                     />
                     <div className="min-w-0 flex-1">
                       <div className="text-sm font-medium">{p.name}</div>
@@ -507,7 +510,8 @@ function Avatar({
     photo && photo.startsWith("/avatars/") && photo.endsWith(".png")
       ? `${photo.slice(0, -4)}.jpg`
       : photo;
-  const showImg = Boolean(src) && !broken;
+  const shown = src ? thumbUrl(src, 192) : "";
+  const showImg = Boolean(shown) && !broken;
 
   return (
     <div
@@ -516,10 +520,18 @@ function Avatar({
       {showImg ? (
         // eslint-disable-next-line @next/next/no-img-element
         <img
-          src={src}
+          src={shown}
           alt=""
           className="h-full w-full object-cover"
-          onError={() => setBroken(true)}
+          onError={(e) => {
+            const img = e.currentTarget;
+            if (src && img.getAttribute("src") !== src && !img.dataset.full) {
+              img.dataset.full = "1";
+              img.src = src;
+              return;
+            }
+            setBroken(true);
+          }}
         />
       ) : (
         (name || "?").slice(0, 1)

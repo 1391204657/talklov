@@ -6,6 +6,7 @@ import { useApp } from "@/lib/store";
 import { ChineseVariant, PhotoPrivacy } from "@/lib/types";
 import { CompletenessBar } from "@/components/ProfileForm";
 import MeAvatarButton from "@/components/MeAvatarButton";
+import { thumbUrl } from "@/lib/mediaThumb";
 import { tApp } from "@/lib/appCopy";
 import { notificationPermission, playMessageSound } from "@/lib/notify";
 import {
@@ -196,7 +197,7 @@ export default function Me() {
               style={
                 avatar
                   ? {
-                      backgroundImage: `url(${avatar})`,
+                      backgroundImage: `url(${thumbUrl(avatar, 256) || avatar})`,
                       backgroundSize: "cover",
                       backgroundPosition: "center",
                     }

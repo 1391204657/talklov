@@ -62,4 +62,8 @@ export interface ChatMessage {
   reaction?: string | null;
   /** Quoted message preview when this is a reply. */
   replyPreview?: string | null;
+  /** Local send state for optimistic chat bubbles. */
+  status?: "sending" | "sent" | "failed";
+  /** Exact text stored on the server (may include a reply prefix). */
+  sendPayload?: string;
 }

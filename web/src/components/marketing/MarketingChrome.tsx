@@ -17,7 +17,7 @@ export function MarketingNav() {
       <div className="mx-auto flex h-16 max-w-6xl items-center justify-between gap-4 px-4 sm:px-6">
         <Link href="/" className="flex min-w-0 max-w-[68%] items-center gap-3 sm:max-w-none">
           <Image
-            src="/brand/talklov-logo.png"
+            src="/brand/talklov-logo.webp"
             alt="TalkLov"
             width={48}
             height={48}
@@ -122,7 +122,7 @@ export function MarketingFooter() {
       <div className="mx-auto flex max-w-6xl flex-col gap-6 px-4 py-10 sm:px-6 md:flex-row md:items-start md:justify-between">
         <div className="flex items-start gap-3">
           <Image
-            src="/brand/talklov-logo.png"
+            src="/brand/talklov-logo.webp"
             alt=""
             width={40}
             height={40}

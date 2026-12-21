@@ -44,6 +44,7 @@ import {
   markActiveChatPartner,
 } from "@/lib/localInbox";
 import { totalBadgeCount } from "@/lib/unreadBadge";
+import { thumbUrl } from "@/lib/mediaThumb";
 
 const SCAM_HARD_BLOCK = [
   "验证码发给我",
@@ -303,9 +304,23 @@ export default function Chat() {
           }
           if (!cancelled) setMessages(msgs);
           unsub = subscribeMessages(conv.id, userId, (m) =>
-            setMessages((prev) =>
-              prev.some((x) => x.id === m.id) ? prev : [...prev, m]
-            )
+            setMessages((prev) => {
+              if (prev.some((x) => x.id === m.id)) return prev;
+              if (m.fromMe) {
+                const i = prev.findIndex(
+                  (x) =>
+                    x.fromMe &&
+                    (x.status === "sending" || x.status === "failed") &&
+                    (x.sendPayload || x.text) === m.text
+                );
+                if (i >= 0) {
+                  const next = prev.slice();
+                  next[i] = { ...m, status: "sent" };
+                  return next;
+                }
+              }
+              return [...prev, m];
+            })
           );
         }
       } catch {
@@ -737,36 +752,102 @@ export default function Chat() {
       return;
     }
     const replyPreview = replyTo ? messagePreview(replyTo) : null;
+    const payload = replyPreview
+      ? `↩️ ${replyPreview.slice(0, 80)}\n${text}`
+      : text;
+    const localId = `m${Date.now()}`;
     const userMsg: ChatMessage = {
-      id: `m${Date.now()}`,
+      id: localId,
       fromMe: true,
       kind: "text",
-      text,
+      text: useBackend ? payload : text,
       translation: autoTranslate
         ? "（自动翻译预览：译文会显示在这里）"
         : undefined,
       time: "刚刚",
       replyPreview,
+      status: useBackend ? "sending" : "sent",
+      sendPayload: payload,
     };
-    if (useBackend && conversationId) {
-      const payload = replyPreview
-        ? `↩️ ${replyPreview.slice(0, 80)}\n${text}`
-        : text;
-      dbSendMessage(conversationId, { kind: "text", content: payload }).catch(
-        () => {}
-      );
-    } else {
-      setMessages((m) => [...m, userMsg]);
-    }
+    setMessages((m) => [...m, userMsg]);
     setInput("");
     setReplyTo(null);
     setPolish(null);
     setIcebreakers(null);
     setSafetyTip(null);
 
+    if (useBackend) {
+      void (async () => {
+        try {
+          let convId = conversationId;
+          if (!convId && profile) {
+            const conv = await resolveConversation(profile.id);
+            if (conv?.status === "accepted") {
+              convId = conv.id;
+              setConversationId(conv.id);
+            }
+          }
+          if (!convId) throw new Error("no conversation");
+          const savedId = await dbSendMessage(convId, {
+            kind: "text",
+            content: payload,
+          });
+          if (savedId) {
+            setMessages((prev) =>
+              prev.map((m) =>
+                m.id === localId ? { ...m, id: savedId, status: "sent" } : m
+              )
+            );
+          }
+        } catch {
+          setMessages((prev) =>
+            prev.map((m) =>
+              m.id === localId ? { ...m, status: "failed" } : m
+            )
+          );
+        }
+      })();
+    }
+
     if (isAiPersona(params.id)) {
       requestAiReply(text);
     }
+  };
+
+  const resendText = (msg: ChatMessage) => {
+    if (!useBackend || msg.status !== "failed") return;
+    const payload = msg.sendPayload || msg.text;
+    setMessages((prev) =>
+      prev.map((m) => (m.id === msg.id ? { ...m, status: "sending" } : m))
+    );
+    void (async () => {
+      try {
+        let convId = conversationId;
+        if (!convId && profile) {
+          const conv = await resolveConversation(profile.id);
+          if (conv?.status === "accepted") {
+            convId = conv.id;
+            setConversationId(conv.id);
+          }
+        }
+        if (!convId) throw new Error("no conversation");
+        const savedId = await dbSendMessage(convId, {
+          kind: "text",
+          content: payload,
+        });
+        if (savedId) {
+          setMessages((prev) =>
+            prev.map((m) =>
+              m.id === msg.id ? { ...m, id: savedId, status: "sent" } : m
+            )
+          );
+        }
+      } catch {
+        setMessages((prev) =>
+          prev.map((m) => (m.id === msg.id ? { ...m, status: "failed" } : m))
+        );
+      }
+    })();
   };
 
   const send = async (opts?: { bypassSafety?: boolean }) => {
@@ -1308,7 +1389,9 @@ export default function Chat() {
         >
           <div
             className="h-9 w-9 shrink-0 rounded-full bg-cover bg-center bg-surface-2"
-            style={{ backgroundImage: `url(${profile.photo})` }}
+            style={{
+              backgroundImage: `url(${thumbUrl(profile.photo, 192) || profile.photo})`,
+            }}
             aria-hidden
           />
           <div className="min-w-0 flex-1">
@@ -1511,6 +1594,18 @@ export default function Chat() {
                   </button>
                 )}
                 <span>{m.time}</span>
+                {m.fromMe && m.status === "sending" ? (
+                  <span>{locale === "en" ? "Sending…" : "发送中"}</span>
+                ) : null}
+                {m.fromMe && m.status === "failed" ? (
+                  <button
+                    type="button"
+                    className="font-medium text-danger"
+                    onClick={() => resendText(m)}
+                  >
+                    {locale === "en" ? "Failed · tap to retry" : "发送失败，点击重发"}
+                  </button>
+                ) : null}
               </div>
             </div>
           </div>

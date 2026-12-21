@@ -2,6 +2,7 @@
 
 import { useApp } from "@/lib/store";
 import { tApp } from "@/lib/appCopy";
+import { thumbUrl } from "@/lib/mediaThumb";
 
 function DefaultAvatarIcon() {
   return (
@@ -33,7 +34,18 @@ export default function MeAvatarButton({ className = "" }: { className?: string 
     >
       {avatar ? (
         // eslint-disable-next-line @next/next/no-img-element
-        <img src={avatar} alt="" className="h-full w-full object-cover" />
+        <img
+          src={thumbUrl(avatar, 192)}
+          alt=""
+          className="h-full w-full object-cover"
+          onError={(e) => {
+            const img = e.currentTarget;
+            if (img.src !== avatar && !img.dataset.full) {
+              img.dataset.full = "1";
+              img.src = avatar;
+            }
+          }}
+        />
       ) : (
         <DefaultAvatarIcon />
       )}

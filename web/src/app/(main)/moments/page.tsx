@@ -3,6 +3,7 @@
 import { FormEvent, useEffect, useMemo, useState } from "react";
 import { profiles } from "@/lib/mockData";
 import MeAvatarButton from "@/components/MeAvatarButton";
+import { thumbUrl } from "@/lib/mediaThumb";
 import DuoDubModal from "@/components/DuoDubModal";
 import {
   MomentComment,
@@ -331,7 +332,7 @@ export default function Moments() {
                   className="h-9 w-9 rounded-full bg-cover bg-center bg-surface-2"
                   style={
                     myPhoto
-                      ? { backgroundImage: `url(${myPhoto})` }
+                      ? { backgroundImage: `url(${thumbUrl(myPhoto, 192) || myPhoto})` }
                       : undefined
                   }
                 />
@@ -504,7 +505,9 @@ export default function Moments() {
               <div className="flex items-center gap-2">
                 <div
                   className="h-9 w-9 rounded-full bg-cover bg-center"
-                  style={{ backgroundImage: `url(${a.photo})` }}
+                  style={{
+                    backgroundImage: `url(${thumbUrl(a.photo, 192) || a.photo})`,
+                  }}
                 />
                 <div>
                   <div className="text-sm font-medium">{a.name}</div>

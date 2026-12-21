@@ -694,20 +694,25 @@ export async function sendMessage(
     durationSec?: number;
     translation?: string;
   }
-): Promise<void> {
+): Promise<string> {
   const sb = must();
   const me = await getCurrentUserId();
   if (!me) throw new Error("not signed in");
-  const { error } = await sb.from("messages").insert({
-    conversation_id: conversationId,
-    sender_id: me,
-    kind: msg.kind ?? "text",
-    content: msg.content ?? null,
-    audio_url: msg.audioUrl ?? null,
-    duration_sec: msg.durationSec ?? null,
-    translation: msg.translation ?? null,
-  });
+  const { data, error } = await sb
+    .from("messages")
+    .insert({
+      conversation_id: conversationId,
+      sender_id: me,
+      kind: msg.kind ?? "text",
+      content: msg.content ?? null,
+      audio_url: msg.audioUrl ?? null,
+      duration_sec: msg.durationSec ?? null,
+      translation: msg.translation ?? null,
+    })
+    .select("id")
+    .single();
   if (error) throw error;
+  return (data?.id as string) || "";
 }
 
 /** Subscribe to new messages in a conversation. Returns an unsubscribe fn. */

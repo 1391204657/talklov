@@ -4,6 +4,7 @@ import { useRef, useState } from "react";
 import { Profile } from "@/lib/types";
 import { useApp } from "@/lib/store";
 import ImageLightbox from "@/components/ImageLightbox";
+import { thumbUrl } from "@/lib/mediaThumb";
 
 interface Props {
   profile: Profile;
@@ -16,6 +17,9 @@ interface Props {
   expandable?: boolean;
   /** Where to place photo-count bars. Profile page uses bottom short bars. */
   segments?: "top" | "bottom";
+  /** Load a smaller card/list image. Profile and lightbox stay full-size. */
+  thumb?: boolean;
+  thumbWidth?: number;
 }
 
 export function usePhotoVisible(privacy: Profile["photoPrivacy"]) {
@@ -41,8 +45,11 @@ export default function ProfilePhoto({
   swipeable = true,
   expandable = false,
   segments = "top",
+  thumb = false,
+  thumbWidth = 640,
 }: Props) {
   const [err, setErr] = useState(false);
+  const [thumbFailed, setThumbFailed] = useState(false);
   const [idx, setIdx] = useState(0);
   const [open, setOpen] = useState(false);
   const startX = useRef<number | null>(null);
@@ -51,6 +58,8 @@ export default function ProfilePhoto({
   const gallery = galleryOf(profile);
   const count = Math.max(gallery.length, 1);
   const src = gallery[Math.min(idx, count - 1)] ?? "";
+  const displaySrc =
+    thumb && !thumbFailed ? thumbUrl(src, thumbWidth) || src : src;
 
   const gradient =
     profile.gender === "female"
@@ -61,6 +70,7 @@ export default function ProfilePhoto({
     if (count <= 1) return;
     setIdx((next + count) % count);
     setErr(false);
+    setThumbFailed(false);
   };
 
   const onPointerDown = (e: React.PointerEvent) => {
@@ -131,10 +141,16 @@ export default function ProfilePhoto({
       {!err && src ? (
         // eslint-disable-next-line @next/next/no-img-element
         <img
-          src={src}
+          src={displaySrc}
           alt={profile.name}
           draggable={false}
-          onError={() => setErr(true)}
+          onError={() => {
+            if (thumb && !thumbFailed && displaySrc !== src) {
+              setThumbFailed(true);
+              return;
+            }
+            setErr(true);
+          }}
           className={`h-full w-full select-none object-cover transition ${
             visible ? "" : "scale-110 blur-2xl"
           }`}
@@ -198,6 +214,7 @@ export default function ProfilePhoto({
           onIndex={(next) => {
             setIdx(next);
             setErr(false);
+            setThumbFailed(false);
           }}
           onClose={() => setOpen(false)}
         />
