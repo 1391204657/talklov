@@ -15,7 +15,7 @@ export const runtime = "nodejs";
 export const maxDuration = 30;
 
 const BUCKET = "chat-media";
-const MAX_BYTES = 20 * 1024 * 1024;
+const MAX_BYTES = 50 * 1024 * 1024;
 const MAX_SEC = 30;
 
 const ALLOWED_TYPES = new Set([
@@ -149,7 +149,7 @@ export async function POST(req: NextRequest) {
       }
       if (!Number.isFinite(size) || size < 32 || size > MAX_BYTES) {
         return NextResponse.json(
-          { error: "视频请控制在 20MB 以内" },
+          { error: "视频请控制在 50MB 以内" },
           { status: 413 }
         );
       }

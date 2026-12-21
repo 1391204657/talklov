@@ -1,8 +1,8 @@
 /** Prepare a short chat video for direct upload. Keeps a 4s phone clip sendable. */
 
 export const CHAT_VIDEO_MAX_SEC = 30;
-export const CHAT_VIDEO_MAX_BYTES = 20 * 1024 * 1024;
-/** Re-encoding plays the clip in real time, so only shrink files that cannot upload. */
+/** Phone clips of a few seconds often exceed 20MB; keep the original audio when they fit. */
+export const CHAT_VIDEO_MAX_BYTES = 50 * 1024 * 1024;
 
 export type PreparedChatVideo = {
   blob: Blob;
@@ -94,23 +94,26 @@ function recorderMime(): string | null {
   return candidates.find((t) => MediaRecorder.isTypeSupported(t)) ?? null;
 }
 
-/** Best-effort shrink. Returns null when the browser cannot re-encode. */
+type CapturableVideo = HTMLVideoElement & {
+  captureStream?: () => MediaStream;
+};
+
+/**
+ * Shrink only when the browser can copy both picture and sound.
+ * Canvas re-encoding drops the audio track, so that path is not used.
+ */
 async function tryCompress(file: File, durationSec: number): Promise<Blob | null> {
   const mime = recorderMime();
-  const canvas = document.createElement("canvas");
-  if (
-    !mime ||
-    typeof canvas.captureStream !== "function" ||
-    typeof HTMLCanvasElement === "undefined"
-  ) {
-    return null;
-  }
+  const probe = document.createElement("video") as CapturableVideo;
+  if (!mime || typeof probe.captureStream !== "function") return null;
 
   const url = URL.createObjectURL(file);
-  const video = document.createElement("video");
-  video.muted = true;
+  const video = document.createElement("video") as CapturableVideo;
   video.playsInline = true;
   video.setAttribute("playsinline", "true");
+  // volume 0 keeps the speaker quiet; muted would silence the captured track.
+  video.muted = false;
+  video.volume = 0;
   video.src = url;
 
   try {
@@ -118,18 +121,21 @@ async function tryCompress(file: File, durationSec: number): Promise<Blob | null
       video.onloadeddata = () => resolve();
       video.onerror = () => reject(new Error("unreadable"));
     });
-    const srcW = video.videoWidth || 640;
-    const srcH = video.videoHeight || 360;
-    const scale = Math.min(1, 720 / Math.max(srcW, srcH));
-    canvas.width = Math.max(2, Math.round((srcW * scale) / 2) * 2);
-    canvas.height = Math.max(2, Math.round((srcH * scale) / 2) * 2);
-    const ctx = canvas.getContext("2d");
-    if (!ctx) return null;
+    try {
+      await video.play();
+    } catch {
+      return null;
+    }
+    const stream = video.captureStream?.();
+    if (!stream || stream.getAudioTracks().length === 0) {
+      stream?.getTracks().forEach((t) => t.stop());
+      return null;
+    }
 
-    const stream = canvas.captureStream(24);
     const recorder = new MediaRecorder(stream, {
       mimeType: mime,
-      videoBitsPerSecond: 900_000,
+      videoBitsPerSecond: 1_200_000,
+      audioBitsPerSecond: 128_000,
     });
     const chunks: Blob[] = [];
     recorder.ondataavailable = (e) => {
@@ -140,18 +146,16 @@ async function tryCompress(file: File, durationSec: number): Promise<Blob | null
     });
 
     recorder.start(200);
-    await video.play();
     const started = performance.now();
     await new Promise<void>((resolve) => {
-      const draw = () => {
+      const wait = () => {
         if (video.ended || performance.now() - started > (durationSec + 1.5) * 1000) {
           resolve();
           return;
         }
-        ctx.drawImage(video, 0, 0, canvas.width, canvas.height);
-        requestAnimationFrame(draw);
+        window.setTimeout(wait, 120);
       };
-      draw();
+      wait();
     });
     if (recorder.state !== "inactive") recorder.stop();
     await stopped;

@@ -15,6 +15,7 @@ import MessageActionMenu, {
 } from "@/components/MessageActionMenu";
 import { compressImageFile } from "@/lib/photoUpload";
 import { prepareChatVideo } from "@/lib/videoUpload";
+import { enableAudiblePlayback } from "@/lib/mediaPlayback";
 import { useCallOptional } from "@/components/calls/CallProvider";
 import { moderateContent } from "@/lib/moderation/client";
 import {
@@ -1403,17 +1404,11 @@ export default function Chat() {
       );
     }
 
-    let uploaded = await fetch(signed.signedUrl, {
+    const uploaded = await fetch(signed.signedUrl, {
       method: "PUT",
       headers: { "Content-Type": pending.contentType },
       body: pending.blob,
     });
-    if (!uploaded.ok) {
-      const form = new FormData();
-      form.append("cacheControl", "3600");
-      form.append("", pending.blob);
-      uploaded = await fetch(signed.signedUrl, { method: "PUT", body: form });
-    }
     if (!uploaded.ok) {
       throw new Error(
         locale === "en"
@@ -1571,8 +1566,8 @@ export default function Chat() {
             : "视频请控制在 30 秒以内。"
           : code === "too-large"
             ? locale === "en"
-              ? "Keep videos under 20MB."
-              : "视频请控制在 20MB 以内。"
+              ? "Keep videos under 50MB."
+              : "视频请控制在 50MB 以内。"
             : locale === "en"
               ? "Couldn’t read this video. Try another clip."
               : "读不了这段视频，请换一段试试。"
@@ -1716,6 +1711,16 @@ export default function Chat() {
                     playsInline
                     preload="metadata"
                     className="max-h-64 max-w-full bg-black"
+                    onPointerDown={(e) => {
+                      enableAudiblePlayback();
+                      e.currentTarget.muted = false;
+                      e.currentTarget.volume = 1;
+                    }}
+                    onPlay={(e) => {
+                      enableAudiblePlayback();
+                      e.currentTarget.muted = false;
+                      e.currentTarget.volume = 1;
+                    }}
                   />
                 </div>
               ) : m.kind === "voice" ? (
