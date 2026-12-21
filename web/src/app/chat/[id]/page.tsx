@@ -1501,7 +1501,7 @@ export default function Chat() {
         m.id === localId ? { ...saved, status: "sent" } : m
       );
     });
-    if (profile) {
+    if (profile && isAiPersona(profile.id)) {
       upsertLocalConvo({
         otherId: profile.id,
         name: profile.name,

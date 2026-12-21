@@ -15,6 +15,7 @@ import {
 import { consumeOpenerDraft, writeOpenerDraft } from "@/lib/datingSim";
 import {
   isChatPinned,
+  dropNonDemoLocalConvos,
   listLocalConvos,
   setChatPinned,
   sortByPinThenTime,
@@ -26,6 +27,7 @@ import {
   totalBadgeCount,
 } from "@/lib/unreadBadge";
 import { cacheDiscoverProfiles } from "@/lib/profileCache";
+import { isAiPersona } from "@/lib/aiPersonas";
 
 interface QueueItem {
   id: string;
@@ -93,6 +95,7 @@ export default function MessagesClient() {
 
   useEffect(() => {
     const refresh = () => {
+      if (useBackend) dropNonDemoLocalConvos(isAiPersona);
       setLocalConvos(listLocalConvos());
       setPinTick((n) => n + 1);
       try {
@@ -103,8 +106,7 @@ export default function MessagesClient() {
     };
     refresh();
     return subscribeInbox(refresh);
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
+  }, [useBackend]);
 
   // One inbox fetch — first paint never blocked; 8s abort for Safari.
   useEffect(() => {
@@ -272,7 +274,10 @@ export default function MessagesClient() {
     );
   }
 
-  const hasLocal = localConvos.length > 0;
+  const shownLocal = useBackend
+    ? localConvos.filter((c) => isAiPersona(c.otherId))
+    : localConvos;
+  const hasLocal = shownLocal.length > 0;
   const empty =
     !shareMode &&
     queue.length === 0 &&
@@ -407,7 +412,7 @@ export default function MessagesClient() {
         )}
 
         <ul className="divide-y divide-line">
-          {localConvos.map((c) => {
+          {shownLocal.map((c) => {
             const pinned = isChatPinned(c.otherId);
             return (
               <li key={c.otherId}>

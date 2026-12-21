@@ -63,6 +63,13 @@ export function listLocalConvos(): LocalConvo[] {
   return sortByPinThenTime(read(), (c) => c.otherId, (c) => c.updatedAt);
 }
 
+/** Real chats live on the server. Local rows are only for demo AI partners. */
+export function dropNonDemoLocalConvos(isDemoId: (id: string) => boolean) {
+  const list = read();
+  const next = list.filter((c) => isDemoId(c.otherId));
+  if (next.length !== list.length) write(next);
+}
+
 function readPinnedIds(): string[] {
   if (typeof window === "undefined") return [];
   try {
