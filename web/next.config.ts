@@ -7,6 +7,10 @@ const nextConfig: NextConfig = {
     "@aws-amplify/ui-react",
     "aws-amplify",
   ],
+  serverExternalPackages: ["sharp"],
+  outputFileTracingIncludes: {
+    "/api/media/thumb": ["./node_modules/sharp/**/*", "./node_modules/@img/**/*"],
+  },
   async headers() {
     return [
       {

@@ -81,7 +81,8 @@ export async function GET(req: NextRequest) {
       },
     });
   } catch (e) {
+    const message = e instanceof Error ? e.message : "Thumb failed";
     console.warn("[api/media/thumb]", e);
-    return NextResponse.json({ error: "Thumb failed" }, { status: 502 });
+    return NextResponse.json({ error: message }, { status: 502 });
   }
 }
