@@ -419,14 +419,18 @@ export async function sendIcebreaker(
   const me = await getCurrentUserId();
   if (!me) throw new Error("not signed in");
 
-  // Find existing pair or create a new pending conversation.
-  const { data: existing } = await sb
+  // Reuse the thread in either direction. A reverse row would show up twice.
+  const { data: existingRows } = await sb
     .from("conversations")
-    .select("id,status")
-    .eq("initiator_id", me)
-    .eq("recipient_id", recipientId)
-    .maybeSingle();
+    .select("id,status,last_message_at")
+    .or(
+      `and(initiator_id.eq.${me},recipient_id.eq.${recipientId}),and(initiator_id.eq.${recipientId},recipient_id.eq.${me})`
+    )
+    .order("last_message_at", { ascending: false, nullsFirst: false })
+    .limit(5);
 
+  const existing =
+    existingRows?.find((row) => row.status === "accepted") ?? existingRows?.[0];
   let conversationId = existing?.id as string | undefined;
   if (!conversationId) {
     const { data, error } = await sb
@@ -679,18 +683,39 @@ export async function ensureOpenerMessage(
 export async function resolveConversation(
   otherId: string
 ): Promise<{ id: string; status: string } | null> {
+  if (typeof window !== "undefined") {
+    try {
+      const res = await fetch(
+        `/api/chat/conversation?otherId=${encodeURIComponent(otherId)}`,
+        { cache: "no-store", credentials: "same-origin" }
+      );
+      if (res.ok) {
+        const json = (await res.json()) as {
+          conversation?: { id: string; status: string } | null;
+        };
+        return json.conversation ?? null;
+      }
+    } catch (e) {
+      console.warn("[resolveConversation] API", e);
+    }
+  }
+
   const sb = must();
   const me = await getCurrentUserId();
   if (!me) return null;
   const { data, error } = await sb
     .from("conversations")
-    .select("id,status,initiator_id,recipient_id")
+    .select("id,status,initiator_id,recipient_id,last_message_at")
     .or(
       `and(initiator_id.eq.${me},recipient_id.eq.${otherId}),and(initiator_id.eq.${otherId},recipient_id.eq.${me})`
     )
-    .maybeSingle();
+    .order("last_message_at", { ascending: false, nullsFirst: false })
+    .limit(5);
   if (error) throw error;
-  return data ? { id: data.id as string, status: data.status as string } : null;
+  if (!data?.length) return null;
+  const accepted = data.find((row) => row.status === "accepted");
+  const row = accepted ?? data[0];
+  return { id: row.id as string, status: row.status as string };
 }
 
 // ---- Messages + Realtime ----

@@ -2,6 +2,10 @@ import { NextResponse } from "next/server";
 import { getSupabaseServer } from "@/lib/supabase/server";
 import { getSupabaseAdmin } from "@/lib/supabase/admin";
 import { mapPublicProfile, type PublicProfileRow } from "@/lib/profileMap";
+import {
+  dedupeConversationsByPeer,
+  mergeDuplicateConversationsForUser,
+} from "@/lib/conversationMerge";
 import type { Profile } from "@/lib/types";
 
 export const dynamic = "force-dynamic";
@@ -79,6 +83,7 @@ export async function GET() {
       return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
     }
     const me = user.id;
+    await mergeDuplicateConversationsForUser(admin, me);
 
     const [iceRes, convRes] = await Promise.all([
       admin
@@ -128,17 +133,19 @@ export async function GET() {
       };
     });
 
-    const conversations = convs.map((c) => {
-      const otherId = (
-        c.initiator_id === me ? c.recipient_id : c.initiator_id
-      ) as string;
-      return {
-        conversationId: c.id as string,
-        otherId,
-        other: profiles.get(otherId) || stubProfile(otherId),
-        lastMessageAt: (c.last_message_at as string) ?? null,
-      };
-    });
+    const conversations = dedupeConversationsByPeer(
+      convs.map((c) => {
+        const otherId = (
+          c.initiator_id === me ? c.recipient_id : c.initiator_id
+        ) as string;
+        return {
+          conversationId: c.id as string,
+          otherId,
+          other: profiles.get(otherId) || stubProfile(otherId),
+          lastMessageAt: (c.last_message_at as string) ?? null,
+        };
+      })
+    );
 
     return NextResponse.json({
       pending,
