@@ -194,6 +194,9 @@ export default function Chat() {
   } | null>(null);
   const [draftPlaying, setDraftPlaying] = useState(false);
   const [voiceSending, setVoiceSending] = useState(false);
+  const [textSending, setTextSending] = useState(false);
+  const textSendingRef = useRef(false);
+  const voiceSendingRef = useRef(false);
   const [menuMsg, setMenuMsg] = useState<ChatMessage | null>(null);
   const [replyTo, setReplyTo] = useState<ChatMessage | null>(null);
   const [toast, setToast] = useState<string | null>(null);
@@ -346,6 +349,7 @@ export default function Chat() {
             if (seeded) msgs = await fetchMessages(conv.id, userId);
           }
           if (!cancelled) setMessages(msgs);
+          if (cancelled) return;
           unsub = subscribeMessages(conv.id, userId, (m) =>
             setMessages((prev) => {
               if (prev.some((x) => x.id === m.id)) return prev;
@@ -371,6 +375,10 @@ export default function Chat() {
               return [...prev, m];
             })
           );
+          if (cancelled) {
+            unsub();
+            unsub = () => {};
+          }
         }
       } catch {
         // stay on whatever is loaded
@@ -795,16 +803,26 @@ export default function Chat() {
   };
 
   const deliverText = async (text: string) => {
-    const mod = await moderateContent({ text });
-    if (!mod.allowed) {
-      alert(mod.reason || "内容未通过安全审核，无法发送。");
-      return;
-    }
-    const replyPreview = replyTo ? messagePreview(replyTo) : null;
+    const pendingReply = replyTo;
+    const replyPreview = pendingReply ? messagePreview(pendingReply) : null;
     const payload = replyPreview
       ? `↩️ ${replyPreview.slice(0, 80)}\n${text}`
       : text;
-    const localId = `m${Date.now()}`;
+    // Clear before the moderation request returns, otherwise a second tap
+    // still sees the same draft and inserts the message again.
+    setInput("");
+    setReplyTo(null);
+    setPolish(null);
+    setIcebreakers(null);
+    setSafetyTip(null);
+    const mod = await moderateContent({ text });
+    if (!mod.allowed) {
+      setInput(text);
+      if (pendingReply) setReplyTo(pendingReply);
+      alert(mod.reason || "内容未通过安全审核，无法发送。");
+      return;
+    }
+    const localId = `m${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
     const userMsg: ChatMessage = {
       id: localId,
       fromMe: true,
@@ -900,6 +918,7 @@ export default function Chat() {
   };
 
   const send = async (opts?: { bypassSafety?: boolean }) => {
+    if (textSendingRef.current) return;
     if (isBanned) {
       setToast(
         locale === "en"
@@ -921,7 +940,14 @@ export default function Chat() {
         return;
       }
     }
-    await deliverText(text);
+    textSendingRef.current = true;
+    setTextSending(true);
+    try {
+      await deliverText(text);
+    } finally {
+      textSendingRef.current = false;
+      setTextSending(false);
+    }
   };
 
   const requestAiReply = async (lastUserText: string) => {
@@ -1095,8 +1121,12 @@ export default function Chat() {
   };
 
   const sendVoiceDraft = async () => {
-    if (!voiceDraft || voiceSending) return;
+    if (!voiceDraft || voiceSendingRef.current || voiceSending) return;
+    voiceSendingRef.current = true;
+    setVoiceSending(true);
     if (isBanned) {
+      voiceSendingRef.current = false;
+      setVoiceSending(false);
       showToast(
         locale === "en"
           ? "Account restricted — can’t send messages."
@@ -1124,6 +1154,8 @@ export default function Chat() {
         }
       }
       if (!convId) {
+        voiceSendingRef.current = false;
+        setVoiceSending(false);
         showToast(
           locale === "en"
             ? "Wait until they accept your greeting to send voice."
@@ -1132,7 +1164,6 @@ export default function Chat() {
         return;
       }
 
-      setVoiceSending(true);
       try {
         const mime = voiceDraft.blob.type || "";
         const ext =
@@ -1182,6 +1213,7 @@ export default function Chat() {
             : "网络异常，语音发送失败，请重试"
         );
       } finally {
+        voiceSendingRef.current = false;
         setVoiceSending(false);
       }
       return;
@@ -1209,6 +1241,8 @@ export default function Chat() {
       });
     }
     setVoiceDraft(null);
+    voiceSendingRef.current = false;
+    setVoiceSending(false);
   };
 
   const playAudio = async (id: string, url?: string) => {
@@ -1703,7 +1737,7 @@ export default function Chat() {
         className="min-h-0 flex-1 space-y-3 overflow-y-auto no-scrollbar p-4"
       >
         {messages
-          .filter((m) => !hiddenIds[m.id])
+          .filter((m, index, list) => !hiddenIds[m.id] && list.findIndex((x) => x.id === m.id) === index)
           .map((m) => (
           <div
             key={m.id}
@@ -2161,7 +2195,12 @@ export default function Chat() {
           <input
             value={input}
             onChange={(e) => setInput(e.target.value)}
-            onKeyDown={(e) => e.key === "Enter" && void send()}
+            onKeyDown={(e) => {
+              if (e.key !== "Enter" || e.shiftKey || e.repeat) return;
+              if (e.nativeEvent.isComposing || e.keyCode === 229) return;
+              e.preventDefault();
+              void send();
+            }}
             placeholder={locale === "en" ? "Say something…" : "说点什么…"}
             className="min-w-0 flex-1 rounded-full border border-line bg-surface-2 px-3 py-2 outline-none focus:border-accent"
           />
@@ -2169,7 +2208,7 @@ export default function Chat() {
         {!voiceDraft && (
           <button
             onClick={() => void send()}
-            disabled={recording || mediaBusy}
+            disabled={recording || mediaBusy || textSending}
             className="btn-grad h-10 w-10 shrink-0 rounded-full text-lg font-bold disabled:opacity-40"
           >
             ↑

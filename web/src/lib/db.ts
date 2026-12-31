@@ -772,7 +772,7 @@ export function subscribeMessages(
   if (!sb) return () => {};
 
   const channel: RealtimeChannel = sb
-    .channel(`messages:${conversationId}`)
+    .channel(`messages:${conversationId}:${crypto.randomUUID()}`)
     .on(
       "postgres_changes",
       {
