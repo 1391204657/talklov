@@ -102,35 +102,12 @@ function remoteVideoUrl(src: string): string {
 }
 
 function ChatVideo({ src }: { src: string }) {
-  const remote = remoteVideoUrl(src);
-  const [playSrc, setPlaySrc] = useState(remote ? "" : src);
-
-  useEffect(() => {
-    let cancelled = false;
-    const source = remoteVideoUrl(src);
-    if (!source) {
-      setPlaySrc(src);
-      return;
-    }
-    // Play a normal storage URL. Android Edge often drops AAC sound from blob: URLs.
-    setPlaySrc("");
-    void fetch(`/api/media/playable?u=${encodeURIComponent(source)}`)
-      .then(async (res) => {
-        const data = (await res.json().catch(() => null)) as { url?: string } | null;
-        if (!res.ok || !data?.url) throw new Error("playable video failed");
-        if (!cancelled) setPlaySrc(data.url);
-      })
-      .catch(() => {
-        if (!cancelled) setPlaySrc(source);
-      });
-    return () => {
-      cancelled = true;
-    };
-  }, [src]);
-
-  if (!playSrc) {
-    return <div className="h-40 w-56 max-w-full bg-black" aria-hidden />;
-  }
+  const source = remoteVideoUrl(src);
+  // The video element requests this itself, so Edge gets the remuxed file
+  // even when a separate fetch would fall back to the silent original.
+  const playSrc = source
+    ? `/api/media/play?u=${encodeURIComponent(source)}`
+    : src;
 
   return (
     <video
