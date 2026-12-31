@@ -9,6 +9,7 @@ import { ChatMessage, Profile } from "./types";
 import { parseChineseVariants } from "./profile";
 import { isFounderFrozen } from "./entitlements";
 import { proxiedMediaList, proxiedMediaUrl } from "./mediaProxy";
+import { isMessageRecalled } from "./messageRecall";
 import { birthYearFromAge, resolveProfileAge } from "./age";
 // birthYearFromAge used when first writing age via direct upsert fallback
 
@@ -62,6 +63,7 @@ export interface DbMessage {
   translation: string | null;
   flagged: boolean;
   created_at: string;
+  recalled_at?: string | null;
 }
 
 function timeLabel(iso: string): string {
@@ -107,6 +109,18 @@ export function toProfile(r: DbProfile): Profile {
 }
 
 export function toChatMessage(r: DbMessage, myId: string): ChatMessage {
+  if (isMessageRecalled(r)) {
+    return {
+      id: r.id,
+      fromMe: r.sender_id === myId,
+      kind: "text",
+      text: "",
+      time: timeLabel(r.created_at),
+      createdAt: r.created_at,
+      recalled: true,
+    };
+  }
+
   const fallbackImageUrl =
     r.kind === "text" &&
     r.content === "[图片]" &&
@@ -133,6 +147,7 @@ export function toChatMessage(r: DbMessage, myId: string): ChatMessage {
       mediaUrl: rawMedia ? proxiedMediaUrl(rawMedia) : undefined,
       durationSec: r.duration_sec ?? undefined,
       time: timeLabel(r.created_at),
+      createdAt: r.created_at,
       flagged: r.flagged,
     };
   }
@@ -146,6 +161,7 @@ export function toChatMessage(r: DbMessage, myId: string): ChatMessage {
       text: r.content ?? "[图片]",
       mediaUrl: rawMedia ? proxiedMediaUrl(rawMedia) : undefined,
       time: timeLabel(r.created_at),
+      createdAt: r.created_at,
       flagged: r.flagged,
     };
   }
@@ -160,6 +176,7 @@ export function toChatMessage(r: DbMessage, myId: string): ChatMessage {
     mediaUrl: r.media_url ? proxiedMediaUrl(r.media_url) : undefined,
     durationSec: r.duration_sec ?? undefined,
     time: timeLabel(r.created_at),
+    createdAt: r.created_at,
     flagged: r.flagged,
   };
 }
@@ -766,7 +783,8 @@ export async function sendMessage(
 export function subscribeMessages(
   conversationId: string,
   myId: string,
-  onInsert: (m: ChatMessage) => void
+  onInsert: (m: ChatMessage) => void,
+  onUpdate?: (m: ChatMessage) => void
 ): () => void {
   const sb = getSupabaseBrowser();
   if (!sb) return () => {};
@@ -782,6 +800,16 @@ export function subscribeMessages(
         filter: `conversation_id=eq.${conversationId}`,
       },
       (payload) => onInsert(toChatMessage(payload.new as DbMessage, myId))
+    )
+    .on(
+      "postgres_changes",
+      {
+        event: "UPDATE",
+        schema: "public",
+        table: "messages",
+        filter: `conversation_id=eq.${conversationId}`,
+      },
+      (payload) => onUpdate?.(toChatMessage(payload.new as DbMessage, myId))
     )
     .subscribe();
 

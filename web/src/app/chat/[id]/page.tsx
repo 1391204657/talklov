@@ -18,6 +18,7 @@ import { prepareChatVideo } from "@/lib/videoUpload";
 import { enableAudiblePlayback } from "@/lib/mediaPlayback";
 import { useCallOptional } from "@/components/calls/CallProvider";
 import { moderateContent } from "@/lib/moderation/client";
+import { recallStillOpen } from "@/lib/messageRecall";
 import {
   dismissChatSafetyBanner,
   isChatSafetyBannerDismissed,
@@ -218,6 +219,7 @@ export default function Chat() {
   >({});
   const longPressTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const longPressMoved = useRef(false);
+  const recalledLocalRef = useRef<Record<string, true>>({});
 
   function pickRecorderMime(): string | undefined {
     if (typeof MediaRecorder === "undefined") return undefined;
@@ -350,30 +352,41 @@ export default function Chat() {
           }
           if (!cancelled) setMessages(msgs);
           if (cancelled) return;
-          unsub = subscribeMessages(conv.id, userId, (m) =>
-            setMessages((prev) => {
-              if (prev.some((x) => x.id === m.id)) return prev;
-              if (m.fromMe) {
-                const i = prev.findIndex(
-                  (x) =>
-                    x.fromMe &&
-                    (x.status === "sending" || x.status === "failed") &&
-                    (x.kind || "text") === (m.kind || "text") &&
-                    (x.sendPayload || x.text) === m.text
-                );
-                if (i >= 0) {
-                  const local = prev[i];
-                  if (local.mediaUrl?.startsWith("blob:")) {
-                    URL.revokeObjectURL(local.mediaUrl);
+          unsub = subscribeMessages(
+            conv.id,
+            userId,
+            (m) =>
+              setMessages((prev) => {
+                if (prev.some((x) => x.id === m.id)) return prev;
+                if (m.fromMe) {
+                  const i = prev.findIndex(
+                    (x) =>
+                      x.fromMe &&
+                      (x.status === "sending" || x.status === "failed") &&
+                      (x.kind || "text") === (m.kind || "text") &&
+                      (x.sendPayload || x.text) === m.text
+                  );
+                  if (i >= 0) {
+                    const local = prev[i];
+                    if (local.mediaUrl?.startsWith("blob:")) {
+                      URL.revokeObjectURL(local.mediaUrl);
+                    }
+                    delete pendingVideoRef.current[local.id];
+                    const next = prev.slice();
+                    next[i] = local.recalled
+                      ? { ...m, recalled: true, text: "", status: "sent" }
+                      : { ...m, status: "sent" };
+                    return next;
                   }
-                  delete pendingVideoRef.current[local.id];
-                  const next = prev.slice();
-                  next[i] = { ...m, status: "sent" };
-                  return next;
                 }
-              }
-              return [...prev, m];
-            })
+                return [...prev, m];
+              }),
+            (m) =>
+              setMessages((prev) =>
+                prev.map((x) =>
+                  x.id === m.id ? { ...m, reaction: x.reaction } : x
+                )
+              )
           );
           if (cancelled) {
             unsub();
@@ -535,6 +548,9 @@ export default function Chat() {
   };
 
   const messagePreview = (m: ChatMessage) => {
+    if (m.recalled) {
+      return m.fromMe ? chatT.recalledMine : chatT.recalledTheirs;
+    }
     if (m.kind === "image") return locale === "en" ? "[Photo]" : "[图片]";
     if (m.kind === "video") return locale === "en" ? "[Video]" : "[视频]";
     if (m.kind === "voice") {
@@ -729,31 +745,32 @@ export default function Chat() {
   };
 
   const openMsgMenu = (m: ChatMessage) => {
-    if (m.fromMe) return;
+    if (m.recalled) return;
     setMenuMsg(m);
   };
 
   const peerPressHandlers = (m: ChatMessage) =>
-    m.fromMe
+    m.recalled
       ? {}
       : {
           onContextMenu: (e: MouseEvent) => {
             e.preventDefault();
             openMsgMenu(m);
           },
-          onTouchStart: () => {
+          onPointerDown: (e: { pointerType: string; button: number }) => {
+            if (e.pointerType === "mouse" && e.button !== 0) return;
             longPressMoved.current = false;
             clearLongPress();
             longPressTimer.current = setTimeout(() => {
               if (!longPressMoved.current) openMsgMenu(m);
             }, 420);
           },
-          onTouchMove: () => {
+          onPointerMove: () => {
             longPressMoved.current = true;
             clearLongPress();
           },
-          onTouchEnd: clearLongPress,
-          onTouchCancel: clearLongPress,
+          onPointerUp: clearLongPress,
+          onPointerCancel: clearLongPress,
         };
 
   const onMessageAction = async (action: MessageAction) => {
@@ -786,6 +803,62 @@ export default function Chat() {
       setHiddenIds((h) => ({ ...h, [target.id]: true }));
       if (replyTo?.id === target.id) setReplyTo(null);
       showToast(chatT.deleted);
+      return;
+    }
+    if (action === "recall") {
+      await recallMessage(target);
+    }
+  };
+
+  const markRecalled = (id: string) => {
+    setMessages((prev) =>
+      prev.map((m) =>
+        m.id === id
+          ? {
+              ...m,
+              recalled: true,
+              text: "",
+              mediaUrl: undefined,
+              audioUrl: undefined,
+              status: "sent",
+            }
+          : m
+      )
+    );
+    if (replyTo?.id === id) setReplyTo(null);
+  };
+
+  const recallMessage = async (target: ChatMessage) => {
+    if (!target.fromMe || target.recalled) return;
+    if (!recallStillOpen(target.createdAt)) {
+      showToast(chatT.recallExpired);
+      return;
+    }
+    const saved = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(
+      target.id
+    );
+    if (!useBackend || !saved) {
+      recalledLocalRef.current[target.id] = true;
+      markRecalled(target.id);
+      return;
+    }
+    try {
+      const res = await fetch("/api/chat/recall", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ messageId: target.id }),
+      });
+      const data = (await res.json().catch(() => null)) as {
+        ok?: boolean;
+        error?: string;
+      } | null;
+      if (!res.ok || !data?.ok) {
+        showToast(data?.error || chatT.recallFailed);
+        return;
+      }
+      markRecalled(target.id);
+    } catch {
+      showToast(chatT.recallFailed);
     }
   };
 
@@ -815,13 +888,6 @@ export default function Chat() {
     setPolish(null);
     setIcebreakers(null);
     setSafetyTip(null);
-    const mod = await moderateContent({ text });
-    if (!mod.allowed) {
-      setInput(text);
-      if (pendingReply) setReplyTo(pendingReply);
-      alert(mod.reason || "内容未通过安全审核，无法发送。");
-      return;
-    }
     const localId = `m${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
     const userMsg: ChatMessage = {
       id: localId,
@@ -832,16 +898,29 @@ export default function Chat() {
         ? "（自动翻译预览：译文会显示在这里）"
         : undefined,
       time: "刚刚",
+      createdAt: new Date().toISOString(),
       replyPreview,
-      status: useBackend ? "sending" : "sent",
+      status: "sending",
       sendPayload: payload,
     };
     setMessages((m) => [...m, userMsg]);
-    setInput("");
-    setReplyTo(null);
-    setPolish(null);
-    setIcebreakers(null);
-    setSafetyTip(null);
+    const mod = await moderateContent({ text });
+    if (!mod.allowed) {
+      setMessages((prev) => prev.filter((m) => m.id !== localId));
+      setInput(text);
+      if (pendingReply) setReplyTo(pendingReply);
+      alert(mod.reason || "内容未通过安全审核，无法发送。");
+      return;
+    }
+    if (recalledLocalRef.current[localId]) {
+      setMessages((prev) => prev.filter((m) => m.id !== localId));
+      return;
+    }
+    if (!useBackend) {
+      setMessages((prev) =>
+        prev.map((m) => (m.id === localId ? { ...m, status: "sent" } : m))
+      );
+    }
 
     if (useBackend) {
       void (async () => {
@@ -860,6 +939,21 @@ export default function Chat() {
             content: payload,
           });
           if (savedId) {
+            if (recalledLocalRef.current[localId]) {
+              setMessages((prev) =>
+                prev.map((m) =>
+                  m.id === localId
+                    ? { ...m, id: savedId, recalled: true, text: "", status: "sent" }
+                    : m
+                )
+              );
+              void fetch("/api/chat/recall", {
+                method: "POST",
+                headers: { "Content-Type": "application/json" },
+                body: JSON.stringify({ messageId: savedId }),
+              });
+              return;
+            }
             setMessages((prev) =>
               prev.map((m) =>
                 m.id === localId ? { ...m, id: savedId, status: "sent" } : m
@@ -1288,9 +1382,28 @@ export default function Chat() {
       return;
     }
     if (kind === "image") {
+      const localId = `img${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
+      setMessages((prev) => [
+        ...prev,
+        {
+          id: localId,
+          fromMe: true,
+          kind: "image",
+          text: "[图片]",
+          mediaUrl,
+          time: "刚刚",
+          createdAt: new Date().toISOString(),
+          status: "sending",
+        },
+      ]);
       const mod = await moderateContent({ imageDataUrl: mediaUrl });
       if (!mod.allowed) {
+        setMessages((prev) => prev.filter((m) => m.id !== localId));
         alert(mod.reason || "图片未通过安全审核，无法发送。");
+        return;
+      }
+      if (recalledLocalRef.current[localId]) {
+        setMessages((prev) => prev.filter((m) => m.id !== localId));
         return;
       }
       if (useBackend) {
@@ -1307,6 +1420,7 @@ export default function Chat() {
           }
         }
         if (!convId) {
+          setMessages((prev) => prev.filter((m) => m.id !== localId));
           showToast(
             locale === "en"
               ? "Wait until they accept your greeting to send photos."
@@ -1326,6 +1440,7 @@ export default function Chat() {
             message?: DbMessage;
           } | null;
           if (!res.ok || !data?.ok) {
+            setMessages((prev) => prev.filter((m) => m.id !== localId));
             showToast(
               data?.error ||
                 (locale === "en" ? "Failed to send photo." : "图片发送失败，请重试")
@@ -1334,11 +1449,30 @@ export default function Chat() {
           }
           if (data.message && userId) {
             const saved = toChatMessage(data.message, userId);
-            setMessages((prev) =>
-              prev.some((x) => x.id === saved.id) ? prev : [...prev, saved]
-            );
+            if (recalledLocalRef.current[localId]) {
+              setMessages((prev) =>
+                prev.map((m) =>
+                  m.id === localId
+                    ? { ...saved, recalled: true, text: "", mediaUrl: undefined }
+                    : m
+                )
+              );
+              void fetch("/api/chat/recall", {
+                method: "POST",
+                headers: { "Content-Type": "application/json" },
+                body: JSON.stringify({ messageId: saved.id }),
+              });
+              return;
+            }
+            setMessages((prev) => {
+              const withoutLocal = prev.filter((m) => m.id !== localId);
+              return withoutLocal.some((x) => x.id === saved.id)
+                ? withoutLocal
+                : [...withoutLocal, { ...saved, status: "sent" }];
+            });
           }
         } catch {
+          setMessages((prev) => prev.filter((m) => m.id !== localId));
           showToast(
             locale === "en"
               ? "Network error while sending photo."
@@ -1347,12 +1481,16 @@ export default function Chat() {
         }
         return;
       }
+      setMessages((prev) =>
+        prev.map((m) => (m.id === localId ? { ...m, status: "sent" } : m))
+      );
+      return;
     }
     const userMsg: ChatMessage = {
       id: `m${Date.now()}`,
       fromMe: true,
-      kind,
-      text: kind === "image" ? "[图片]" : "[视频]",
+      kind: "video",
+      text: "[视频]",
       mediaUrl,
       time: "刚刚",
     };
@@ -1362,7 +1500,7 @@ export default function Chat() {
         otherId: profile.id,
         name: profile.name,
         photo: profile.photo,
-        preview: kind === "image" ? "[图片]" : "[视频]",
+        preview: "[视频]",
         unread: 0,
       });
     }
@@ -1741,8 +1879,13 @@ export default function Chat() {
           .map((m) => (
           <div
             key={m.id}
-            className={`flex ${m.fromMe ? "justify-end" : "justify-start"}`}
+            className={`flex ${m.recalled ? "justify-center" : m.fromMe ? "justify-end" : "justify-start"}`}
           >
+            {m.recalled ? (
+              <span className="text-[12px] text-muted">
+                {m.fromMe ? chatT.recalledMine : chatT.recalledTheirs}
+              </span>
+            ) : (
             <div className="max-w-[78%] select-none">
               {m.replyPreview && (
                 <div
@@ -1884,6 +2027,7 @@ export default function Chat() {
                 ) : null}
               </div>
             </div>
+            )}
           </div>
         ))}
       </div>
@@ -1892,6 +2036,7 @@ export default function Chat() {
         <MessageActionMenu
           message={menuMsg}
           locale={locale === "en" ? "en" : "zh"}
+          canRecall={menuMsg.fromMe && recallStillOpen(menuMsg.createdAt)}
           onClose={() => setMenuMsg(null)}
           onAction={onMessageAction}
           onReact={onReact}

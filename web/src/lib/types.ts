@@ -66,4 +66,8 @@ export interface ChatMessage {
   status?: "sending" | "sent" | "failed";
   /** Exact text stored on the server (may include a reply prefix). */
   sendPayload?: string;
+  /** Server timestamp, used for the recall window. */
+  createdAt?: string;
+  /** True after the sender withdrew this message. */
+  recalled?: boolean;
 }

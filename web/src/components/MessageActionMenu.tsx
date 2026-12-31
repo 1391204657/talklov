@@ -5,11 +5,12 @@ import type { ChatMessage } from "@/lib/types";
 import { MESSAGE_REACTIONS, tChat } from "@/lib/chatCopy";
 import type { AppLocale } from "@/lib/appCopy";
 
-export type MessageAction = "reply" | "copy" | "forward" | "delete";
+export type MessageAction = "reply" | "copy" | "forward" | "delete" | "recall";
 
 type Props = {
   message: ChatMessage;
   locale: AppLocale;
+  canRecall?: boolean;
   onClose: () => void;
   onAction: (action: MessageAction) => void;
   onReact: (emoji: string) => void;
@@ -18,6 +19,7 @@ type Props = {
 export default function MessageActionMenu({
   message,
   locale,
+  canRecall = false,
   onClose,
   onAction,
   onReact,
@@ -85,12 +87,19 @@ export default function MessageActionMenu({
         {/* Actions — compact Messenger-sized sheet */}
         <div className="overflow-hidden rounded-xl bg-background shadow-lg ring-1 ring-black/5">
           {(
-            [
-              { id: "reply" as const, label: c.reply, icon: ReplyIcon, danger: false },
-              { id: "copy" as const, label: c.copy, icon: CopyIcon, danger: false },
-              { id: "forward" as const, label: c.forward, icon: ForwardIcon, danger: false },
-              { id: "delete" as const, label: c.delete, icon: DeleteIcon, danger: true },
-            ] as const
+            message.fromMe
+              ? [
+                  { id: "copy" as const, label: c.copy, icon: CopyIcon, danger: false },
+                  ...(canRecall
+                    ? [{ id: "recall" as const, label: c.recall, icon: RecallIcon, danger: true }]
+                    : []),
+                ]
+              : [
+                  { id: "reply" as const, label: c.reply, icon: ReplyIcon, danger: false },
+                  { id: "copy" as const, label: c.copy, icon: CopyIcon, danger: false },
+                  { id: "forward" as const, label: c.forward, icon: ForwardIcon, danger: false },
+                  { id: "delete" as const, label: c.delete, icon: DeleteIcon, danger: true },
+                ]
           ).map((item, i, arr) => (
             <button
               key={item.id}
@@ -133,6 +142,15 @@ function ForwardIcon({ className }: { className?: string }) {
     <svg viewBox="0 0 20 20" className={`h-4 w-4 ${className || ""}`} fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round">
       <path d="M3 10h10" />
       <path d="M9 5l6 5-6 5" />
+    </svg>
+  );
+}
+
+function RecallIcon({ className }: { className?: string }) {
+  return (
+    <svg viewBox="0 0 20 20" className={`h-4 w-4 ${className || ""}`} fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round">
+      <path d="M4 10a6 6 0 1 0 1.6-4.1" />
+      <path d="M4 4v4h4" />
     </svg>
   );
 }
