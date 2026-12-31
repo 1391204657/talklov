@@ -16,7 +16,6 @@ import MessageActionMenu, {
 import { compressImageFile } from "@/lib/photoUpload";
 import { prepareChatVideo } from "@/lib/videoUpload";
 import { enableAudiblePlayback } from "@/lib/mediaPlayback";
-import { resolvePlayableVideoUrl } from "@/lib/playableVideo";
 import { useCallOptional } from "@/components/calls/CallProvider";
 import { moderateContent } from "@/lib/moderation/client";
 import {
@@ -93,35 +92,39 @@ function cleanSpeechText(raw: string): string {
   return raw.replace(/^↩️ [^\n]*\n/, "").trim();
 }
 
+function remoteVideoUrl(src: string): string {
+  if (/^https?:\/\//i.test(src)) return src;
+  if (src.startsWith("/api/media/proxy?")) {
+    const query = src.includes("?") ? src.slice(src.indexOf("?") + 1) : "";
+    return new URLSearchParams(query).get("u") || "";
+  }
+  return "";
+}
+
 function ChatVideo({ src }: { src: string }) {
-  const remote = /^https?:\/\//i.test(src);
+  const remote = remoteVideoUrl(src);
   const [playSrc, setPlaySrc] = useState(remote ? "" : src);
 
   useEffect(() => {
-    let objectUrl = "";
     let cancelled = false;
-    if (!/^https?:\/\//i.test(src)) {
+    const source = remoteVideoUrl(src);
+    if (!source) {
       setPlaySrc(src);
       return;
     }
-    // Wait for the AAC copy. Starting on the original lets Edge lock onto
-    // the iPhone spatial-audio track and stay silent.
+    // Play a normal storage URL. Android Edge often drops AAC sound from blob: URLs.
     setPlaySrc("");
-    void resolvePlayableVideoUrl(src)
-      .then((next) => {
-        if (cancelled) {
-          if (next.startsWith("blob:")) URL.revokeObjectURL(next);
-          return;
-        }
-        if (next.startsWith("blob:")) objectUrl = next;
-        setPlaySrc(next);
+    void fetch(`/api/media/playable?u=${encodeURIComponent(source)}`)
+      .then(async (res) => {
+        const data = (await res.json().catch(() => null)) as { url?: string } | null;
+        if (!res.ok || !data?.url) throw new Error("playable video failed");
+        if (!cancelled) setPlaySrc(data.url);
       })
       .catch(() => {
-        if (!cancelled) setPlaySrc(src);
+        if (!cancelled) setPlaySrc(source);
       });
     return () => {
       cancelled = true;
-      if (objectUrl) URL.revokeObjectURL(objectUrl);
     };
   }, [src]);
 

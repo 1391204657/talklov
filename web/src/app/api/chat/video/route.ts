@@ -197,7 +197,9 @@ export async function POST(req: NextRequest) {
 
       let storedPath = path;
       const downloaded = await admin.storage.from(BUCKET).download(path);
-      if (downloaded.data) {
+      if (downloaded.error || !downloaded.data) {
+        console.error("[api/chat/video] remux download", downloaded.error?.message);
+      } else {
         const raw = new Uint8Array(await downloaded.data.arrayBuffer());
         const playable = makePlayableMp4(raw);
         if (playable.changed) {
@@ -208,7 +210,11 @@ export async function POST(req: NextRequest) {
             contentType: "video/mp4",
             upsert: true,
           });
-          if (!uploadedPlayable.error) storedPath = playPath;
+          if (uploadedPlayable.error) {
+            console.error("[api/chat/video] remux upload", uploadedPlayable.error.message);
+          } else {
+            storedPath = playPath;
+          }
         }
       }
 
